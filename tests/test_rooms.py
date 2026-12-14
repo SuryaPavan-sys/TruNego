@@ -126,3 +126,43 @@ def test_human_vs_human():
     v = wait_idle(code, t["buyer"])
     rep = [e for e in v["events"] if e["type"] == "report"][0]["report"]
     assert v["status"] == "finished" and rep["final_price"] == 38000
+
+
+def test_leaving_ends_the_game_for_both():
+    code, t = make_room()
+    setup(code, t["buyer"], "human", 40000)
+    setup(code, t["seller"], "human", 35000)
+    wait_idle(code, t["seller"])
+    assert client.post(f"/api/rooms/{code}/leave", headers=h(t["buyer"])).status_code == 200
+    v = wait_idle(code, t["seller"])
+    assert v["status"] == "finished"
+    assert any(e["type"] == "control" and e["what"] == "leave" and e["role"] == "buyer" for e in v["events"])
+    rep = [e for e in v["events"] if e["type"] == "report"][0]["report"]
+    assert rep["outcome"] == "stopped" and rep["stopped_by"] == "buyer"
+
+
+def test_leaving_the_lobby_keeps_the_room_open():
+    code, t = make_room()
+    client.post(f"/api/rooms/{code}/leave", headers=h(t["seller"]))
+    v = client.get(f"/api/rooms/{code}", headers=h(t["buyer"])).json()
+    assert v["status"] == "lobby" and v["other"]["away"]
+    client.get(f"/api/rooms/{code}", headers=h(t["seller"]))  # they come back
+    assert not client.get(f"/api/rooms/{code}", headers=h(t["buyer"])).json()["other"]["away"]
+
+
+def test_lost_player_ends_the_game_only_when_it_waits_for_them():
+    from app import rooms
+
+    code, t = make_room()
+    setup(code, t["buyer"], "human", 40000)
+    setup(code, t["seller"], "human", 35000)
+    wait_idle(code, t["seller"])  # the buyer moves first
+    room = rooms.ROOMS[code]
+    long_ago = time.time() - rooms.GONE_AFTER_SECONDS - 5
+    room.sides["seller"].seen = long_ago
+    assert client.get(f"/api/rooms/{code}", headers=h(t["buyer"])).json()["status"] == "running"  # not their turn
+    room.sides["buyer"].seen = room.waiting["since"] = long_ago
+    client.get(f"/api/rooms/{code}", headers=h(t["seller"]))
+    v = wait_idle(code, t["seller"])
+    assert v["status"] == "finished"
+    assert any(e["type"] == "control" and e["what"] == "lost" for e in v["events"])

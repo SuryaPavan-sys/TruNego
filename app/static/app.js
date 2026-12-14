@@ -27,6 +27,7 @@ let round = 1;
 let briefBuiltFor = null;
 let shown = null;        // screen on display
 let ended = false, settled = false, replaying = false, ownerWait = false, skipAhead = false;
+let leftHow = "";        // "leave" | "lost" when a player left a running game
 const TRANSCRIPT = [];  // every turn shown in the chat, for the report table
 
 // ------------------------------------------------------------ helpers
@@ -407,8 +408,8 @@ function renderLobby() {
   $("meRole").textContent = L(me.role).toLowerCase();
   $("otherRole").textContent = L(otherRole());
   const o = view.other;
-  $("otherState").textContent = !o.joined ? "not joined yet" : o.ready ? "ready" : "joined, setting up";
-  $("otherDot").className = "dot " + (o.ready ? "ready" : o.joined ? "joined" : "");
+  $("otherState").textContent = !o.joined ? "not joined yet" : o.away ? "left or offline" : o.ready ? "ready" : "joined, setting up";
+  $("otherDot").className = "dot " + (o.away ? "" : o.ready ? "ready" : o.joined ? "joined" : "");
   $("dealBox").textContent = view.item + (view.list_price ? ` · Listed ${view.price_label.toLowerCase()} ${inr(view.list_price)}` : "");
   $("roomInfo").textContent = `Up to ${view.max_rounds} rounds · LLM: ${view.provider || META.provider || "from .env"}`;
 }
@@ -578,6 +579,10 @@ function showEvent(ev) {
       if (ev.what === "pause") addNote(`${who(ev.role)} paused the negotiation. It stops before the next turn.`, "", pop);
       else if (ev.what === "resume") addNote(`${who(ev.role)} resumed the negotiation.`, "", pop);
       else if (ev.what === "stop") addNote(`${who(ev.role)} stopped the negotiation.`, "", pop);
+      else if (ev.what === "leave" || ev.what === "lost") {
+        leftHow = ev.what;
+        addNote(`${who(ev.role)} ${ev.what === "leave" ? "left the room" : "lost connection"}, so the negotiation ends here.`, "", pop);
+      }
       else if (ev.what === "instruct") {
         if (ev.note) addNote(`You told your agent: “${ev.note}”`, "", pop);
         if (ev.changed && ev.changed.length) addNote(`You updated your brief (${ev.changed.join(", ")}). The other side is not told.`, "", pop);
@@ -601,7 +606,7 @@ function showEvent(ev) {
 function endingText() {
   return { walk_away: "One side walked away.", no_deal: "The rounds ran out without a deal.",
     deadlock: "Both sides stopped moving.",
-    stopped: report.stopped_by ? `Stopped by the ${L(report.stopped_by)}.` : "The negotiation was stopped." }[report.outcome] || "The negotiation has ended.";
+    stopped: report.stopped_by && leftHow ? `${who(report.stopped_by)} ${leftHow === "leave" ? "left the room" : "lost connection"}.` : report.stopped_by ? `Stopped by the ${L(report.stopped_by)}.` : "The negotiation was stopped." }[report.outcome] || "The negotiation has ended.";
 }
 
 async function replay() {
@@ -700,7 +705,7 @@ function renderStatus() {
 
   if (lobby) {
     const o = view.other;
-    caption(`Room ${view.code}`, !o.joined ? `Share the code. Waiting for the ${L(o.role)} to join.` : o.ready ? "Starting…" : `Waiting for the ${L(o.role)} to get ready.`);
+    caption(`Room ${view.code}`, !o.joined ? `Share the code. Waiting for the ${L(o.role)} to join.` : o.away ? `The ${L(o.role)} left or is offline. Waiting for them to come back.` : o.ready ? "Starting…" : `Waiting for the ${L(o.role)} to get ready.`);
     $("statusLine").innerHTML = "";
     return;
   }
@@ -721,6 +726,10 @@ function renderStatus() {
       : view.other.mode === "ai" ? `The ${L(otherRole())}'s AI agent is thinking`
       : `Waiting for the ${L(otherRole())} to reply`);
   }
+  // The other player's page is closed or offline. Only matters when the game needs them.
+  const needsThem = ownerWait || view.paused_by === otherRole() || (view.other.mode === "human" && /reply/.test(html));
+  if (html && caughtUp && view.other.away && needsThem)
+    html = `<b>The ${esc(L(otherRole()))} seems to be offline.</b> The negotiation ends if they don't return within 2 minutes.`;
   if ($("statusLine").innerHTML !== html) $("statusLine").innerHTML = html;
 }
 
@@ -741,8 +750,14 @@ document.addEventListener("keydown", (e) => {
   }
 });
 $("leave").onclick = async () => {
-  if (report || view.status === "error" || await ask("Leave the room?", "The room stays open. Use your browser's Back button in this tab to return.", "Leave")) goHome();
+  if (view.status !== "running") return report || view.status === "error" ? goHome() : exitRoom();
+  if (await ask("Leave the room?", `This ends the negotiation for you and the ${L(otherRole())}, without a deal.`, "Leave")) exitRoom();
 };
+async function exitRoom() {  // tell the server, so the other side isn't left waiting
+  try { await api(`/api/rooms/${me.code}/leave`, { method: "POST" }); } catch { /* offline: the server notices by itself */ }
+  goHome();
+}
+document.querySelector("#sLobby .close").onclick = (e) => { e.preventDefault(); exitRoom(); };
 $("homeBtn").onclick = () => { forget(); goHome(); };
 $("showSummary").onclick = () => openSummary();
 $("replay").onclick = () => replay();

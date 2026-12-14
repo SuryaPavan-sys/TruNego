@@ -37,6 +37,8 @@ from .templates import template
 ROLES = ("buyer", "seller")
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O/1/I/L to avoid typos
 ROOM_TTL_SECONDS = 3 * 60 * 60
+AWAY_AFTER_SECONDS = 20  # no sign of a player's page for this long: tell the other side
+GONE_AFTER_SECONDS = 120  # ... and if the game is waiting for them this long, end it
 
 
 class RoomError(Exception):
@@ -61,6 +63,7 @@ class Side:
     persona: str = "friendly"
     brief: dict = field(default_factory=dict)  # SideBrief as a dict (private)
     ready: bool = False
+    seen: float = 0.0  # last time this player's page called the server (0 = they left)
 
     @property
     def joined(self) -> bool:
@@ -93,6 +96,7 @@ class Room:
     def role_of(self, token: Optional[str]) -> str:
         for role, side in self.sides.items():
             if token and side.token and secrets.compare_digest(side.token, token):
+                side.seen = time.time()
                 return role
         raise RoomError(403, "You are not a player in this room")
 
@@ -181,7 +185,8 @@ def _pump(room: Room, events: Iterator[dict]) -> None:
                     room.turn_at = time.time()
                 kind = _WAIT_KIND.get(ev["type"])
                 if kind:
-                    room.waiting = {"kind": kind, "role": ev.get("by") or ev["role"], "payload": ev}
+                    room.waiting = {"kind": kind, "role": ev.get("by") or ev["role"], "payload": ev,
+                                    "since": time.time()}
                 if ev["type"] == "report":
                     room.status = "finished"
                 room.events.append(ev)
@@ -368,10 +373,34 @@ def stop(room: Room, token: str) -> None:
     role = room.role_of(token)
     with room.lock:
         _require_running(room)
-        room.control.stop_by = role
-        room.events.append({"type": "control", "what": "stop", "role": role})
-        if not room.busy and room.waiting:  # the graph is waiting on someone: wake it to stop
-            _resume(room, {"stop": True, "by": role})
+        _end(room, role, "stop")
+
+
+def _end(room: Room, role: str, what: str) -> None:
+    """End a running negotiation without a deal (call with the lock held). what: stop | leave | lost"""
+    if room.control.stop_by:
+        return
+    room.control.stop_by = role
+    room.events.append({"type": "control", "what": what, "role": role})
+    if not room.busy and room.waiting:  # the graph is waiting on someone: wake it to stop
+        _resume(room, {"stop": True, "by": role})
+
+
+def leave(room: Room, token: str) -> None:
+    """A player pressed Exit. A running negotiation ends for both; a lobby stays open for them to return."""
+    role = room.role_of(token)
+    with room.lock:
+        room.sides[role].seen = 0.0
+        if room.status == "running":
+            _end(room, role, "leave")
+
+
+def _end_if_gone(room: Room, role: str) -> None:
+    """The game needs this player, but their page has been closed or offline for too long."""
+    w = room.waiting
+    if room.status == "running" and not room.busy and w and w["role"] == role:
+        if time.time() - max(room.sides[role].seen, w["since"]) > GONE_AFTER_SECONDS:
+            _end(room, role, "lost")
 
 
 _UPDATABLE = ("limit", "goal", "opening", "target", "priorities", "flex", "approve_deals", "terms")
@@ -423,6 +452,7 @@ def view(room: Room, token: str, since: int = 0) -> dict:
     role = room.role_of(token)
     with room.lock:
         me, them = room.sides[role], room.sides[other(role)]
+        _end_if_gone(room, other(role))
         events = []
         for seq in range(max(since, 0), len(room.events)):
             ev = _visible(room.events[seq], role)
@@ -452,7 +482,8 @@ def view(room: Room, token: str, since: int = 0) -> dict:
             "you": {"role": role, "mode": me.mode, "limit": me.limit, "persona": me.persona,
                     "brief": me.brief, "ready": me.ready},
             "other": {"role": other(role), "joined": them.joined, "ready": them.ready,
-                      "mode": them.mode if them.ready else None},
+                      "mode": them.mode if them.ready else None,
+                      "away": them.joined and time.time() - them.seen > AWAY_AFTER_SECONDS},
             "events": events,
             "next": len(room.events),
         }

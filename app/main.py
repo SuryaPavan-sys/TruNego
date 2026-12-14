@@ -278,6 +278,13 @@ def room_stop(code: str, x_player_token: str = Header(...)):
     return {"ok": True}
 
 
+@app.post("/api/rooms/{code}/leave")
+def room_leave(code: str, x_player_token: str = Header(...)):
+    """Exit the room. Ends a running negotiation for both sides."""
+    _room_call(rooms.leave, _room_call(rooms.get_room, code), x_player_token)
+    return {"ok": True}
+
+
 @app.post("/api/rooms/{code}/instruct")
 def room_instruct(code: str, body: Instruction, x_player_token: str = Header(...)):
     room = _room_call(rooms.get_room, code)
