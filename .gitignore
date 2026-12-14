@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.env
+.pytest_cache/
+
+# Generated copies of the .md docs
+*.pdf

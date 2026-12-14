@@ -1,0 +1,15 @@
+# Web server
+fastapi>=0.115
+uvicorn[standard]>=0.30
+# Data validation (guardrail schemas)
+pydantic>=2.7
+python-dotenv>=1.0
+# Agent orchestration
+langgraph>=0.2
+# LLM providers (only the one you pick in .env is used)
+google-genai>=1.0
+groq>=0.11
+# Testing
+pytest>=8.0
+httpx>=0.27
+charset-normalizer>=3.0  # silences a harmless 'requests' warning

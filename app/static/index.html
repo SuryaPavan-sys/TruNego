@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TruNego · Multi-agent negotiation</title>
+<link rel="stylesheet" href="/static/app.css?v=13">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">TruNego</div>
+  <div class="topinfo">
+    <span id="roleTag" class="tag" hidden></span>
+    <span class="tag">LLM: <b id="provider">…</b></span>
+  </div>
+</header>
+
+<main>
+  <!-- ============ HOME: create or join ============ -->
+  <section class="screen" id="sHome">
+    <h1>AI agents negotiate for both sides</h1>
+    <p class="lead">Each side uses its own device and tells its own AI agent what it wants. The agents negotiate; you watch, guide them, and make the final call.</p>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>Create a room</h2>
+        <div class="field"><label class="label" for="template">Use case</label>
+          <select id="template" class="input"></select></div>
+        <div class="field">
+          <span class="label">I am the</span>
+          <div class="seg" id="createRole">
+            <button data-v="buyer" class="on">Buyer</button>
+            <button data-v="seller">Seller</button>
+          </div>
+        </div>
+        <div class="field"><label class="label" for="item">What is the deal about?</label>
+          <input id="item" class="input" maxlength="120"></div>
+        <div class="field"><label class="label" for="listPrice" id="listPriceLabel">Listed price (₹, optional)</label>
+          <input id="listPrice" class="input mono" type="number" min="1" placeholder="e.g. 45000">
+          <span class="muted small">Public: both sides see it. The paying side's agent never offers more than this.</span></div>
+        <div class="field"><label class="label" for="termsInput">Other terms to agree (comma-separated, optional)</label>
+          <input id="termsInput" class="input" maxlength="300">
+          <span class="muted small">Besides the price, e.g. deposit, delivery date, deliverables. Up to 6.</span></div>
+        <div class="row3">
+          <div class="field"><label class="label" for="maxRounds">Max rounds</label>
+            <input id="maxRounds" class="input" type="number" min="2" max="20" value="8"></div>
+          <div class="field"><label class="label" for="providerSel">LLM</label>
+            <select id="providerSel" class="input">
+              <option value="">From .env</option>
+              <option value="mock">Mock (offline)</option>
+              <option value="gemini">Gemini</option>
+              <option value="groq">Groq (gpt-oss)</option>
+            </select></div>
+          <div class="field"><label class="label" for="strategy">AI pricing</label>
+            <select id="strategy" class="input">
+              <option value="free">LLM decides prices</option>
+              <option value="coach">Code coach suggests</option>
+            </select></div>
+        </div>
+        <label class="check"><input type="checkbox" id="demoGuard"> Guardrail demo (mock injects unsafe drafts)</label>
+        <button class="btn primary" id="createBtn">Create room</button>
+      </div>
+
+      <div class="card">
+        <h2>Join a room</h2>
+        <p class="muted">Got a code from the other side? Enter it here.</p>
+        <div class="field"><label class="label" for="joinCode">Room code</label>
+          <input id="joinCode" class="input code-input" maxlength="6" placeholder="ABC123" autocomplete="off"></div>
+        <button class="btn primary" id="joinBtn">Join room</button>
+      </div>
+    </div>
+    <p class="error" id="homeErr"></p>
+  </section>
+
+  <!-- ============ LOBBY: private brief ============ -->
+  <section class="screen" id="sLobby" hidden>
+    <div class="grid2">
+      <div class="card">
+        <span class="label">Room code</span>
+        <div class="bigcode" id="roomCode"></div>
+        <p class="muted">Open TruNego on the other device and enter this code, or open:</p>
+        <ul class="links" id="shareLinks"></ul>
+        <div class="status-list">
+          <div><span class="dot" id="meDot"></span> You (<span id="meRole"></span>): <b id="meState">setting up</b></div>
+          <div><span class="dot" id="otherDot"></span> <span id="otherRole"></span>: <b id="otherState">not joined yet</b></div>
+        </div>
+        <div class="dealbox" id="dealBox"></div>
+        <p class="muted small" id="roomInfo"></p>
+      </div>
+
+      <div class="card">
+        <h2>Your private brief</h2>
+        <p class="muted small">Only you and your agent see this. The other side never receives it, and your agent never reveals it.</p>
+        <div class="field"><label class="label" for="myGoal">What do you want from this deal?</label>
+          <textarea id="myGoal" class="input" rows="2" maxlength="400" placeholder="e.g. A laptop in good condition with the bill, before my semester starts"></textarea></div>
+        <div class="row3">
+          <div class="field"><label class="label" for="myOpening" id="openingLabel">Starting offer (₹)</label>
+            <input id="myOpening" class="input mono" type="number" min="1" placeholder="optional"></div>
+          <div class="field"><label class="label" for="myTarget">Ideal price (₹)</label>
+            <input id="myTarget" class="input mono" type="number" min="1" placeholder="optional"></div>
+          <div class="field"><label class="label" for="myLimit" id="limitLabel">Walk-away limit (₹)</label>
+            <div class="secret">
+              <input id="myLimit" class="input mono" type="password" inputmode="numeric" placeholder="required">
+              <button class="btn small" id="eyeBtn" type="button">Show</button>
+            </div></div>
+        </div>
+        <div class="field"><label class="label" for="myFlex" id="flexLabel">Flex (₹, optional)</label>
+          <input id="myFlex" class="input mono" type="number" min="0" placeholder="e.g. 1000">
+          <span class="muted small" id="flexHint">If the other side offers something up to this much past your limit, your agent asks you instead of refusing.</span></div>
+        <div class="field" id="myTermsField" hidden>
+          <span class="label">The other terms: what you want and how much it matters</span>
+          <div id="myTerms" class="terms-edit"></div></div>
+        <div class="field"><label class="label" for="myPriorities">Priorities, conditions and limitations</label>
+          <textarea id="myPriorities" class="input" rows="2" maxlength="500" placeholder="e.g. Must pick up this weekend; cash only; no EMI"></textarea></div>
+        <div class="field">
+          <span class="label">Who negotiates for you?</span>
+          <div class="seg" id="modeSeg">
+            <button data-v="ai" class="on">My AI agent</button>
+            <button data-v="human">Me (I type offers)</button>
+          </div>
+        </div>
+        <div id="aiFields">
+          <div class="field">
+            <span class="label">Agent persona</span>
+            <div class="seg" id="personaSeg"></div>
+            <p class="muted small" id="personaTactic"></p>
+          </div>
+          <label class="check"><input type="checkbox" id="approveDeals" checked> Ask me before my agent accepts a deal</label>
+        </div>
+        <button class="btn primary" id="readyBtn">I'm ready</button>
+        <p class="error" id="lobbyErr"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ NEGOTIATION ============ -->
+  <section class="screen" id="sNego" hidden>
+    <div class="nego-head card">
+      <div><span class="label">Deal</span><div id="negoItem" class="strong"></div></div>
+      <div><span class="label">Round</span><div class="strong" id="roundText">1 / 8</div></div>
+      <div><span class="label">Listed</span><div class="strong mono" id="negoList">–</div></div>
+      <div><span class="label">Your secret <span id="secretWord">limit</span></span>
+        <div class="strong mono"><span id="mySecret" class="masked"></span> <button class="link" id="secretEye">show</button></div></div>
+      <div><span class="label">Your last offer</span><div class="strong mono" id="myLast">–</div></div>
+      <div><span class="label">Their last offer</span><div class="strong mono" id="theirLast">–</div></div>
+    </div>
+
+    <div class="card approval" id="approvalCard" hidden>
+      <h2 id="approvalTitle">Your agent needs your decision</h2>
+      <p id="approvalText"></p>
+      <div class="approval-actions">
+        <button class="btn primary" id="apprYes">Approve the deal</button>
+        <button class="btn" id="apprNo">Keep negotiating</button>
+        <span class="or">or counter:</span>
+        <input id="apprOffer" class="input mono" type="number" placeholder="₹ price">
+        <button class="btn" id="apprCounter">Send counter</button>
+      </div>
+      <p class="error" id="apprErr"></p>
+    </div>
+
+    <div class="card" id="termsCard" hidden>
+      <h2>Terms on the table</h2>
+      <table class="tt"><thead><tr><th>Term</th><th>You propose</th><th>They propose</th></tr></thead><tbody id="termsRows"></tbody></table>
+    </div>
+
+    <div class="card chat-card">
+      <div id="chat"></div>
+      <div class="statusline" id="statusLine"></div>
+      <div class="movebar" id="moveBar" hidden>
+        <input id="moveOffer" class="input mono" type="number" placeholder="Your price ₹">
+        <input id="moveMsg" class="input grow" placeholder="Message to the other side…" maxlength="800">
+        <div id="moveTerms" class="move-terms"></div>
+        <button class="btn primary" data-act="offer">Send offer</button>
+        <button class="btn" data-act="accept" id="acceptBtn">Accept their offer</button>
+        <button class="btn danger" data-act="walk_away">Walk away</button>
+      </div>
+      <p class="error" id="moveErr"></p>
+    </div>
+
+    <div class="card controls" id="ctrlCard">
+      <h2>You are in control</h2>
+      <div class="ctrl-row">
+        <button class="btn" id="pauseBtn">Pause</button>
+        <button class="btn danger" id="stopBtn">Stop negotiation</button>
+        <button class="btn" id="editBriefBtn">Update my brief</button>
+      </div>
+      <div class="ctrl-row" id="noteRow">
+        <input id="noteInput" class="input grow" maxlength="300" placeholder="Tell your agent something, e.g. “Mention I can pick it up today”">
+        <button class="btn primary" id="noteBtn">Send to my agent</button>
+      </div>
+      <div class="brief-edit" id="briefEdit" hidden>
+        <div class="row3">
+          <div class="field"><label class="label" for="edLimit">Walk-away limit (₹)</label><input id="edLimit" class="input mono" type="number" min="1"></div>
+          <div class="field"><label class="label" for="edTarget">Ideal price (₹)</label><input id="edTarget" class="input mono" type="number" min="1"></div>
+          <div class="field"><label class="label" for="edFlex">Flex (₹)</label><input id="edFlex" class="input mono" type="number" min="0"></div>
+        </div>
+        <div class="field"><label class="label" for="edPriorities">Priorities, conditions and limitations</label>
+          <textarea id="edPriorities" class="input" rows="2" maxlength="500"></textarea></div>
+        <label class="check" id="edApproveRow"><input type="checkbox" id="edApprove"> Ask me before my agent accepts a deal</label>
+        <button class="btn primary" id="saveBriefBtn">Save changes</button>
+        <span class="muted small">Used from your agent's next turn. The other side is not told.</span>
+      </div>
+      <p class="error" id="ctrlErr"></p>
+    </div>
+  </section>
+
+  <!-- ============ REPORT ============ -->
+  <section class="screen" id="sReport" hidden>
+    <div class="card">
+      <span class="label">Fairness report</span>
+      <h1 id="rTitle"></h1>
+      <p class="warn" id="rWarn" hidden></p>
+      <div class="stats" id="rStats"></div>
+    </div>
+    <div class="card" id="rTermsCard" hidden>
+      <h2>Agreed terms</h2>
+      <table class="tt"><thead><tr><th>Term</th><th>Agreed</th><th id="rTermsB">Buyer wanted</th><th id="rTermsS">Seller wanted</th></tr></thead><tbody id="rTerms"></tbody></table>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Surplus split</h2>
+        <div class="split" id="rSplit"></div>
+        <p class="muted small" id="rSplitNote"></p>
+        <h2 class="mt">Guardrails</h2>
+        <div class="stats two" id="rGuard"></div>
+        <p class="muted small" id="rTypes"></p>
+      </div>
+      <div class="card">
+        <h2>Evaluator Agent</h2>
+        <p id="rSummary"></p>
+        <p class="muted" id="rVerdict"></p>
+        <p class="muted small" id="rOwner"></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Transcript</h2>
+      <table class="tx"><thead><tr><th>Round</th><th>Side</th><th>Move</th><th>Message</th></tr></thead><tbody id="rTx"></tbody></table>
+    </div>
+    <button class="btn primary" id="homeBtn">New negotiation</button>
+  </section>
+</main>
+
+<script src="/static/app.js?v=13"></script>
+</body>
+</html>
