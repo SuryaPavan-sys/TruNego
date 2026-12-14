@@ -5,13 +5,15 @@ Every client exposes one method:  complete_json(system, user) -> str (raw JSON t
 code-only policy instead of calling a model.
 
 Fallback chain: when a model is out of quota, overloaded or missing, the next one is
-tried automatically (main Gemini model -> backup Gemini models -> Groq, or the reverse
-when Groq is chosen). A failed model is skipped for a while so turns stay fast.
+tried automatically (main Gemini model -> Groq -> backup Gemini models, or Groq first
+when Groq is chosen). The other provider comes before the backup models because an overload
+usually hits all of one provider's models. A failed model is skipped for a while so turns stay fast.
 """
 import json
 import logging
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as NoAnswer
 from typing import Optional, Protocol
 
 from . import config
@@ -32,7 +34,8 @@ class ProviderError(Exception):
 
 
 TRANSIENT = {429, 500, 502, 503, 504}
-CALL_TIMEOUT_S = 15  # a model that hangs longer than this is treated as busy -> next model
+CALL_TIMEOUT_S = 10  # (Gemini's minimum) a model that hangs longer than this is treated as busy -> next model
+SWITCH_AFTER_S = 6  # with another model left to try, don't wait longer than this for an answer
 
 FRIENDLY = {
     "quota": "the free LLM quota is used up for today",
@@ -80,6 +83,8 @@ class LLMClient(Protocol):
 
 
 class GeminiClient:
+    attempts = 2  # FallbackClient sets 1 when there is another model to switch to
+
     def __init__(self, api_key: str, model: str):
         from google import genai  # imported lazily so mock mode needs no SDK setup
 
@@ -94,6 +99,8 @@ class GeminiClient:
     def complete_json(self, system: str, user: str) -> str:
         from google.genai import types
 
+        # Short thinking: about 2 s a turn instead of 10 s, and the code guardrails check every draft.
+        thinking = types.ThinkingConfig(thinking_level="low") if self.model.startswith("gemini-3") else None
         resp = call_with_retry(lambda: self.client.models.generate_content(
             model=self.model,
             contents=user,
@@ -101,12 +108,15 @@ class GeminiClient:
                 system_instruction=system,
                 response_mime_type="application/json",  # forces JSON output
                 temperature=0.7,
+                thinking_config=thinking,
             ),
-        ))
+        ), attempts=self.attempts)
         return resp.text or ""
 
 
 class GroqClient:
+    attempts = 2
+
     def __init__(self, api_key: str, model: str):
         from groq import Groq
 
@@ -121,19 +131,22 @@ class GroqClient:
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             response_format={"type": "json_object"},
             temperature=0.7,
-        ))
+        ), attempts=self.attempts)
         return resp.choices[0].message.content or ""
 
 
 class FallbackClient:
     """Tries several clients in order. A client that fails with quota / not-found / auth
-    is skipped for COOLDOWN seconds (busy: a short pause), so later turns go straight
+    is skipped for COOLDOWN seconds (busy: long enough to finish a game), so later turns go straight
     to a working model."""
 
-    COOLDOWN = {"quota": 15 * 60, "not_found": 60 * 60, "auth": 60 * 60, "busy": 60, "other": 60}
+    COOLDOWN = {"quota": 15 * 60, "not_found": 60 * 60, "auth": 60 * 60, "busy": 5 * 60, "rate": 10, "other": 60}
 
     def __init__(self, clients: list):
         self.clients = clients
+        if len(clients) > 1:  # switching is faster than retrying an overloaded model
+            for c in clients:
+                c.attempts = 1
         self._down_until: dict[str, float] = {}
         self.active = clients[0].name if clients else "none"
 
@@ -141,20 +154,36 @@ class FallbackClient:
     def name(self) -> str:
         return self.active
 
+    @staticmethod
+    def _within(client, system: str, user: str) -> str:
+        pool = ThreadPoolExecutor(max_workers=1)
+        try:
+            return pool.submit(client.complete_json, system, user).result(timeout=SWITCH_AFTER_S)
+        except NoAnswer:
+            raise ProviderError(f"no answer in {SWITCH_AFTER_S} s", "busy") from None
+        finally:
+            pool.shutdown(wait=False)  # a late answer is ignored
+
     def complete_json(self, system: str, user: str) -> str:
         errors: list[ProviderError] = []
         now = time.time()
         usable = [c for c in self.clients if self._down_until.get(c.name, 0) <= now]
-        for client in usable or self.clients:  # if all are cooling down, try them anyway
+        chain = usable or self.clients  # if all are cooling down, try them anyway
+        for client in chain:
             try:
-                out = client.complete_json(system, user)
+                if client is chain[-1]:
+                    out = client.complete_json(system, user)
+                else:
+                    out = self._within(client, system, user)
                 if client.name != self.active:
                     log.warning("LLM switched to %s", client.name)
                 self.active = client.name
                 return out
             except ProviderError as e:
                 log.warning("LLM %s failed (%s): %s", client.name, e.reason, e)
-                self._down_until[client.name] = time.time() + self.COOLDOWN.get(e.reason, 60)
+                # a per-minute limit (429 without "quota") clears within seconds
+                reason = "rate" if e.reason == "busy" and "429" in str(e) else e.reason
+                self._down_until[client.name] = time.time() + self.COOLDOWN.get(reason, 60)
                 errors.append(e)
         tried = ", ".join(c.name for c in (usable or self.clients))
         reason = errors[0].reason if errors else "other"
@@ -168,7 +197,7 @@ def _clients_for(provider: str) -> list:
     ]
     groq = [GroqClient(config.GROQ_API_KEY, config.GROQ_MODEL)] if config.GROQ_API_KEY else []
     first, second = (gemini, groq) if provider == "gemini" else (groq, gemini)
-    return first + (second if config.LLM_CROSS_FALLBACK else [])
+    return first[:1] + (second if config.LLM_CROSS_FALLBACK else []) + first[1:]
 
 
 def resolve_provider(requested: Optional[str] = None) -> str:

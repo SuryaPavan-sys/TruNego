@@ -29,7 +29,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Iterator, Optional
 
-from . import graph
+from . import config, graph
+from .llm import resolve_provider
 from .personas import PERSONAS
 from .templates import template
 
@@ -84,6 +85,7 @@ class Room:
     events: list = field(default_factory=list)  # raw graph + control events, filtered per viewer
     waiting: Optional[dict] = None  # the interrupt the graph is paused on: {kind, role, payload}
     busy: bool = False  # the graph is computing (AI drafting / evaluating)
+    turn_at: float = 0.0  # when the last turn was shown, to keep turns TURN_PACE_SECONDS apart
     thread_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     lock: threading.Lock = field(default_factory=threading.Lock)
     touched: float = field(default_factory=time.time)
@@ -158,17 +160,33 @@ def _graph_config(room: Room) -> dict:
 _WAIT_KIND = {"your_turn": "move", "approve": "approve", "paused": "paused"}
 
 
+def _pace(room: Room) -> None:
+    """Keep the last turn on screen for TURN_PACE_SECONDS (not holding the lock: players can act)."""
+    while not room.control.stop_by:
+        left = room.turn_at + config.TURN_PACE_SECONDS - time.time()
+        if left <= 0:
+            return
+        time.sleep(min(left, 0.2))
+
+
 def _pump(room: Room, events: Iterator[dict]) -> None:
     """Run the graph in a background thread and store its events in the room."""
     try:
+        mock = resolve_provider(room.provider) == "mock"
         for ev in events:
+            if ev["type"] == "turn" and not ev["entry"].get("human"):
+                _pace(room)  # the time the LLM took counts, so a slow turn gets no extra wait
             with room.lock:
+                if ev["type"] == "turn":
+                    room.turn_at = time.time()
                 kind = _WAIT_KIND.get(ev["type"])
                 if kind:
                     room.waiting = {"kind": kind, "role": ev.get("by") or ev["role"], "payload": ev}
                 if ev["type"] == "report":
                     room.status = "finished"
                 room.events.append(ev)
+            if ev["type"] == "turn" and mock:
+                _pace(room)  # mock answers at once: wait first, so Pause still acts on the next turn
     except Exception as e:  # show the problem to both players instead of hanging
         with room.lock:
             room.events.append({"type": "error", "detail": f"{type(e).__name__}: {e}"})

@@ -1,7 +1,8 @@
 """Exercise the real LLM code path with a scripted fake model (no network)."""
+import time
 import json
 
-from app import graph
+from app import graph, llm
 from app.agents import negotiator
 from app.schemas import NegotiationConfig
 
@@ -187,3 +188,43 @@ def test_outage_notice_carries_reason(monkeypatch):
                              "seller_persona": "friendly", "max_rounds": 4, "provider": "gemini"})
     notices = [e for e in events if e["type"] == "notice"]
     assert notices and all(n["reason"] == "quota" for n in notices)
+
+
+def test_slow_model_is_dropped_for_the_next_one(monkeypatch):
+    """A model that hangs must not hold up the turn, and is skipped on the next turn."""
+    monkeypatch.setattr(llm, "SWITCH_AFTER_S", 0.1)
+    calls = []
+
+    class Fake:
+        def __init__(self, name, delay):
+            self.name, self.delay = name, delay
+
+        def complete_json(self, system, user):
+            calls.append(self.name)
+            time.sleep(self.delay)
+            return self.name
+
+    chain = llm.FallbackClient([Fake("slow", 0.5), Fake("fast", 0)])
+    assert chain.complete_json("", "") == "fast"
+    assert chain.complete_json("", "") == "fast"
+    assert calls == ["slow", "fast", "fast"]
+
+
+def test_per_minute_limit_is_skipped_only_briefly():
+    class Down:
+        def __init__(self, name, detail):
+            self.name, self.detail = name, detail
+
+        def complete_json(self, system, user):
+            raise llm.ProviderError(self.detail, "busy")
+
+    class Ok:
+        name = "ok"
+
+        def complete_json(self, system, user):
+            return "{}"
+
+    chain = llm.FallbackClient([Down("limited", "RateLimitError 429"), Down("overloaded", "ServerError 503"), Ok()])
+    assert chain.complete_json("", "") == "{}"
+    assert chain._down_until["limited"] - time.time() <= 10
+    assert chain._down_until["overloaded"] - time.time() > 200

@@ -31,13 +31,17 @@ Single-process endpoints (used by the CLI and tests)
 import json
 import random
 import socket
+import threading
+from html import escape
 from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import config, graph, rooms
 from .llm import resolve_provider
@@ -48,14 +52,87 @@ from .templates import TEMPLATES, template
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="TruNego: Multi-Agent Negotiation", version="0.2.0",
               description="AI agents negotiate for both sides of a deal, with code guardrails and a fairness report.")
+
+
+def _page(request: Request, name: str, status: int = 200) -> HTMLResponse:
+    """Serve an HTML page with the site address and contact filled in."""
+    origin = config.SITE_ORIGIN or str(request.base_url).rstrip("/")
+    mail = escape(config.SITE_CONTACT_EMAIL)
+    contact = f'<p><a href="mailto:{mail}">{mail}</a></p>' if mail else ""
+    html = (STATIC / name).read_text(encoding="utf-8")
+    html = html.replace("__SITE_ORIGIN__", escape(origin)).replace("__SITE_CONTACT__", contact)
+    # no-cache = browsers ask for the newest page each time, so nobody is stuck on an old UI
+    return HTMLResponse(html, status, headers={"Cache-Control": "no-cache"})
+
+
+# Declared before the /static mount so HTML there is filled in too (the arena frame and the demo).
+@app.get("/static/{name}.html", include_in_schema=False)
+def static_page(request: Request, name: str):
+    if name not in {p.stem for p in STATIC.glob("*.html")}:
+        raise HTTPException(404, "Not Found")
+    return _page(request, f"{name}.html")
+
+
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 LIVE_SESSIONS: dict[str, dict] = {}  # session_id -> {"finished": bool}
 
 
 @app.get("/", include_in_schema=False)
-def index():
-    return FileResponse(STATIC / "index.html")
+def landing(request: Request, room: Optional[str] = None):
+    """Arena landing page. Invite links and refreshes (/?room=CODE) open the rooms page."""
+    return _page(request, "arena.html" if room is None else "index.html")
+
+
+@app.get("/live", include_in_schema=False)
+def live(request: Request):
+    """Create, join and play in a two-device room."""
+    return _page(request, "index.html")
+
+
+@app.get("/privacy.html", include_in_schema=False)
+@app.get("/terms.html", include_in_schema=False)
+@app.get("/thank-you.html", include_in_schema=False)
+def info_page(request: Request):
+    return _page(request, request.url.path.lstrip("/"))
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    return FileResponse(STATIC / "web" / "favicon.ico")
+
+
+@app.exception_handler(StarletteHTTPException)
+async def not_found_page(request: Request, exc: StarletteHTTPException):
+    """People get the 404 page; API calls and scripts keep the JSON error."""
+    wants_page = "text/html" in request.headers.get("accept", "")
+    if exc.status_code == 404 and wants_page and not request.url.path.startswith("/api/"):
+        return _page(request, "404.html", 404)
+    return await http_exception_handler(request, exc)
+
+
+# ---------- optional page counter (only after the visitor allows it) ----------
+
+PAGE_COUNTS = Path(__file__).parent.parent / "page_counts.json"
+_count_lock = threading.Lock()
+
+
+class PageCount(BaseModel):
+    page: Literal["home", "live", "lobby", "negotiation", "report", "demo",
+                  "privacy", "terms", "thank-you", "404"]
+
+
+@app.post("/api/page-count", include_in_schema=False)
+def page_count(body: PageCount):
+    """Add one to a page's total. Nothing about the visitor is stored."""
+    with _count_lock:
+        try:
+            counts = json.loads(PAGE_COUNTS.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            counts = {}
+        counts[body.page] = counts.get(body.page, 0) + 1
+        PAGE_COUNTS.write_text(json.dumps(counts, indent=1), encoding="utf-8")
+    return {"ok": True}
 
 
 def _lan_ips() -> list[str]:

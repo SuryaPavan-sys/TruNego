@@ -18,3 +18,10 @@ MAX_REGENERATIONS = int(os.getenv("MAX_REGENERATIONS", "3"))
 # Negotiation-as-a-service API: comma-separated keys clients must send as X-API-Key.
 # Empty = the /api/v1 endpoints are open (fine on a private network / for the demo).
 SERVICE_API_KEYS = [k.strip() for k in os.getenv("SERVICE_API_KEYS", "").split(",") if k.strip()]
+# Shortest time between two turns in a live room, so both players can follow the arena
+# and Pause / Stop act on the turn they are looking at. 0 = as fast as the LLM answers.
+TURN_PACE_SECONDS = float(os.getenv("TURN_PACE_SECONDS", "3.4"))
+# Public address of the site, used in link previews. Empty = the address the visitor used.
+SITE_ORIGIN = os.getenv("SITE_ORIGIN", "").strip().rstrip("/")
+# Contact email on the privacy and terms pages. Empty = no contact line.
+SITE_CONTACT_EMAIL = os.getenv("SITE_CONTACT_EMAIL", "truenego.official@gmail.com").strip()

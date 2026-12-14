@@ -5,3 +5,6 @@ __pycache__/
 
 # Generated copies of the .md docs
 *.pdf
+
+# Optional page counter totals
+page_counts.json

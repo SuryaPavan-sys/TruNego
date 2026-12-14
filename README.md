@@ -31,13 +31,29 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 With no API key it runs in **mock (offline) mode** automatically.
 
+## Pages
+
+| Address | What it is |
+|---|---|
+| `/` | Arena landing page (Start negotiation, Join a room, Watch demo) |
+| `/live` | Create, join and play in a two-device room |
+| `/?room=CODE` | Invite link: opens the rooms page with the code filled in |
+| `/static/demo.html` | Standalone simulation, no backend needed |
+| `/privacy.html`, `/terms.html`, `/thank-you.html` | Policy and end-of-session pages (wrong links get a 404 page) |
+
+**Watch demo**, **History** and **Analytics** on the landing page use a local simulation, not real rooms.
+
+Optional `.env` settings: `SITE_ORIGIN` (public address for link previews) and `SITE_CONTACT_EMAIL`
+(shown on the policy pages). If a visitor allows page counts, totals per page are saved in
+`page_counts.json`; nothing about the visitor is stored.
+
 ## Playing on two systems (buyer on one, seller on another)
 
 1. Run the server on one computer (command above). `--host 0.0.0.0` lets other devices connect.
 2. Connect both devices to the **same Wi-Fi / hotspot**.
 3. **Buyer's system:** open the server's address, e.g. `http://192.168.x.x:8000`, choose
-   **Create a room → I am the Buyer**. You get a 6-character **room code** and a link.
-4. **Seller's system:** open the same address and **Join a room** with the code (or open the link).
+   **Start negotiation → Create a room → I am the Buyer**. You get a 6-character **room code** and a link.
+4. **Seller's system:** open the same address, press **Join a room** and enter the code (or open the link).
 5. Each player privately fills in their **brief** (see below) and picks who negotiates:
    * **My AI agent:** pick a persona (tough / friendly / deadline-driven) and watch it bargain.
    * **Me:** type your own offers. The server still refuses prices beyond your own limit (plus flex).
@@ -126,17 +142,17 @@ show when one side's agent got the better of the other.
 If the key for the chosen provider is missing, TruNego falls back to mock mode.
 
 **Automatic model fallback:** when a model's free quota is used up, it is overloaded or its name is wrong,
-TruNego switches to the next model on its own: `GEMINI_MODEL` → `GEMINI_FALLBACK_MODELS`
-(default `gemini-3.5-flash-lite`) → Groq (if `GROQ_API_KEY` is set; turn off with `LLM_CROSS_FALLBACK=false`).
+TruNego switches to the next model on its own: `GEMINI_MODEL`, then `GEMINI_FALLBACK_MODELS`
+(default `gemini-3.5-flash-lite`), with Groq tried before the backups (if `GROQ_API_KEY` is set; turn off with `LLM_CROSS_FALLBACK=false`).
 A model that ran out of quota is skipped for 15 minutes, so later turns don't wait on it.
-Overloaded calls (5xx) are retried with backoff first; quota errors are not retried, because retrying can't help.
+An overloaded model (5xx or no answer in 6 s) is skipped for 5 minutes; it is only retried when there is no other model.
 
 Only if **every** model fails is that turn sent as a safe code-generated move. A ⚠ note in the chat says
 why (quota used up, overloaded, wrong model name or bad key), so an outage never looks like a guardrail
 block or stalls the demo.
 
-**Speed:** a full negotiation is 8-16 LLM calls. When Gemini is busy, each call can take 10-30 s.
-For a live pitch, keep `mock` as a backup, or set `GEMINI_MODEL=gemini-3.5-flash-lite` (fastest).
+**Speed:** a full negotiation is 8-16 LLM calls. When Gemini is busy, the first call can take up to 6 s before TruNego switches to Groq.
+For a live pitch, keep `mock` as a backup, or pick Groq (the fastest in our test, about 1 to 2 s a turn).
 The web page also has an LLM dropdown that overrides `.env` for a single run.
 
 ## Pricing modes (LLM only)

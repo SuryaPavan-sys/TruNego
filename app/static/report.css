@@ -1,0 +1,25 @@
+/* Extra report details. Loaded by the live page and by the arena, whose summary dialog shows them. */
+.fullReport{font-size:14px;line-height:1.55;color:#ddd;margin-top:18px}
+.fullReport p{margin:10px 0;color:#ddd;font-size:14px;overflow-wrap:anywhere}
+.fullReport p.dim{color:#aaa;font-size:13px}
+.fullReport p:empty,.fullReport [hidden]{display:none}
+.fullReport .warn{border:1px solid #f4d09966;color:#f4d099;border-radius:12px;padding:10px 14px}
+.fullReport details{border-top:1px solid #333}
+.fullReport summary{cursor:pointer;padding:15px 0;color:#eee;font-size:15px}
+.fullReport details[open]{padding-bottom:16px}
+.fullReport h3{font-size:16px;font-weight:500;letter-spacing:-.03em;margin:22px 0 10px;color:white}
+.fullReport .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:9px}
+.fullReport .stat{border:1px solid #303030;border-radius:14px;padding:12px 14px;background:linear-gradient(130deg,#191a1e,#101013);min-width:0}
+.fullReport .stat .k{font-size:12px;color:#aaa}
+.fullReport .stat .v{font-size:19px;letter-spacing:-.04em;margin-top:4px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.fullReport .stat.good .v{color:#91edc7}.fullReport .stat.bad .v{color:#ff9d9d}
+.fullReport .split{display:flex;gap:3px;min-height:38px;border-radius:30px;overflow:hidden}
+.fullReport .split div{display:flex;align-items:center;padding:0 15px;font-size:13px;color:#08090b;white-space:nowrap;overflow:hidden}
+.fullReport .split .b{background:#a6d7ff}.fullReport .split .s{background:#f4d099;justify-content:flex-end}
+.fullReport .split .none{background:#191a1e;color:#ccc;flex:1;white-space:normal;padding:8px 15px}
+.tt{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+.tt th,.tt td{text-align:left;padding:10px 8px 10px 0;border-bottom:1px solid #333;vertical-align:top;overflow-wrap:anywhere;color:#ddd;font-weight:400}
+.tt th{font:11px monospace;letter-spacing:1px;text-transform:uppercase;color:#aaa}
+.tt .same{color:#91edc7}
+.chip{display:inline-block;font-size:11px;padding:1px 8px;border:1px solid #555;border-radius:20px;color:#bbb;margin:2px 2px 0 0}
+.chip.yes{color:#91edc7;border-color:#91edc766}.chip.no,.chip.check,.chip.must{color:#f4d099;border-color:#f4d09966}
