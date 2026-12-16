@@ -86,7 +86,7 @@ async function request(path, { method = "GET", body } = {}) {
 }
 
 function show(screen) {
-  for (const s of ["sHome", "sLobby", "sNego", "sReport"]) $(s).hidden = s !== screen;
+  for (const s of ["sHome", "sLobby", "sNego", "sReport", "sAuth", "sDash", "sRecord"]) $(s).hidden = s !== screen;
   document.body.classList.toggle("setup", screen !== "sNego");
   if (shown === screen) return;  // already showing: keep the user's scroll position
   shown = screen;
@@ -94,7 +94,10 @@ function show(screen) {
     sHome: ["live", "Create or join a room", "Set up a negotiation or enter a room code."],
     sLobby: ["lobby", "Your private brief", "Configure your agent, limits and priorities before negotiating."],
     sNego: ["negotiation", "Live negotiation", "Review offers, compare terms and guide your agent."],
-    sReport: ["report", "Fairness report", "Review the negotiation outcome, terms and fairness measures."]
+    sReport: ["report", "Fairness report", "Review the negotiation outcome, terms and fairness measures."],
+    sAuth: ["account", "Sign in", "Sign in or create an account to save your negotiations."],
+    sDash: ["dashboard", "Dashboard", "Your ongoing and past negotiations and signed agreements."],
+    sRecord: ["dashboard", "Saved negotiation", "The report and agreement of a past negotiation."],
   };
   window.truPage?.(...pages[screen]);
   window.scrollTo(0, 0);
@@ -198,6 +201,8 @@ async function init() {
   $("template").innerHTML = META.templates.map((t) => `<option value="${t.key}">${esc(t.label)}</option>`).join("");
   applyTemplate();
   showTactic();
+  await refreshUser();
+  if (location.pathname === "/account") return openAccount();
 
   const params = new URLSearchParams(location.search);
   const expired = params.has("expired"), code = params.get("room");
@@ -340,6 +345,7 @@ async function poll() {
   polling = false;
   if (pollAgain) { pollAgain = false; return poll(); }
   if (view && view.status !== "finished" && view.status !== "error") pollTimer = setTimeout(poll, 800);
+  else if (view?.agreement && view.agreement.status !== "signed") pollTimer = setTimeout(poll, 2000);  // until both sign
 }
 
 function render() {
@@ -412,6 +418,7 @@ function renderLobby() {
   $("otherDot").className = "dot " + (o.away ? "" : o.ready ? "ready" : o.joined ? "joined" : "");
   $("dealBox").textContent = view.item + (view.list_price ? ` · Listed ${view.price_label.toLowerCase()} ${inr(view.list_price)}` : "");
   $("roomInfo").textContent = `Up to ${view.max_rounds} rounds · LLM: ${view.provider || META.provider || "from .env"}`;
+  renderDocs(); renderSaveLine();
 }
 
 $("eyeBtn").addEventListener("click", () => {
@@ -694,7 +701,8 @@ function renderStatus() {
 
   // pills
   const on = { copyRoom: lobby, editWaiting: lobby, history: !lobby, guide: !lobby && !replaying && !report, pauseBtn: running, stopBtn: running,
-               showSummary: settled, replay: settled && TRANSCRIPT.length, homeBtn: settled || view.status === "error" };
+               showSummary: settled, replay: settled && TRANSCRIPT.length, homeBtn: settled || view.status === "error",
+               agreeBtn: settled && !!view.agreement, voiceBtn: running && VOICE };
   for (const [id, yes] of Object.entries(on)) $(id).hidden = !yes;
   $("guide").textContent = ai ? "My agent" : "My brief";
   const pb = $("pauseBtn"), by = view.paused_by || view.pause_requested_by;
@@ -702,6 +710,7 @@ function renderStatus() {
   pb.disabled = !!by && by !== me.role;
   pb.textContent = !by ? "Pause" : by !== me.role ? "Paused" : view.paused_by ? "Resume" : "Cancel pause";
   $("stopBtn").disabled = !!view.stop_requested_by;
+  if (view.agreement) { $("agreeBtn").textContent = view.agreement.status === "signed" ? "Agreement ✓" : "Agreement"; if (!$("agreeCard").hidden) renderAgreement(); }
 
   if (lobby) {
     const o = view.other;
@@ -735,17 +744,18 @@ function renderStatus() {
 
 // side drawers
 function drawer(id) {
-  for (const d of ["record", "ctrlCard"]) $(d).hidden = d !== id;
+  for (const d of ["record", "ctrlCard", "agreeCard"]) $(d).hidden = d !== id;
+  if (id === "agreeCard") renderAgreement();
   if (id) { $(id).querySelector("[data-close]").focus(); if (id === "record") $(id).scrollTop = $(id).scrollHeight; }
 }
 $("history").onclick = () => drawer("record");
 $("guide").onclick = () => drawer("ctrlCard");
 document.querySelectorAll("[data-close]").forEach((b) => { b.onclick = () => drawer(null); });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("confirmBox").open) drawer(null);
+  if (e.key === "Escape" && !$("confirmBox").open && !$("assistBox").open) drawer(null);
   // Enter presses the main button of the box you are typing in, like the demo's forms.
   if (e.key === "Enter" && e.target.matches("input:not([type=checkbox])")) {
-    const go = e.target.id === "apprOffer" ? $("apprCounter") : e.target.closest("#noteRow, #briefEdit, .ask, .sheet")?.querySelector(".pill.primary");
+    const go = e.target.id === "apprOffer" ? $("apprCounter") : e.target.closest("#noteRow, #briefEdit, #signRow, .ask, .sheet, #assistBox")?.querySelector(".pill.primary");
     if (go) { e.preventDefault(); go.click(); }
   }
 });
@@ -940,6 +950,7 @@ function fillReport() {
     : "";
 
   $("rTx").replaceChildren(...TRANSCRIPT.map(line));
+  $("rAgreeNote").hidden = !(view.agreement && view.agreement.status !== "signed");
 }
 
 // The demo's own summary dialog (price, rounds, fairness, offer chart, PDF), with the full report under it.

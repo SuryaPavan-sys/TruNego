@@ -29,7 +29,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Iterator, Optional
 
-from . import config, graph
+from . import agreement as agreement_doc
+from . import config, graph, store
 from .llm import resolve_provider
 from .personas import PERSONAS
 from .templates import template
@@ -64,6 +65,8 @@ class Side:
     brief: dict = field(default_factory=dict)  # SideBrief as a dict (private)
     ready: bool = False
     seen: float = 0.0  # last time this player's page called the server (0 = they left)
+    user_id: Optional[int] = None  # signed-in account, if any: the room is saved to their history
+    docs: list = field(default_factory=list)  # uploaded documents: [{name, chars, text}] (private)
 
     @property
     def joined(self) -> bool:
@@ -92,6 +95,7 @@ class Room:
     thread_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     lock: threading.Lock = field(default_factory=threading.Lock)
     touched: float = field(default_factory=time.time)
+    agreement: Optional[dict] = None  # the written agreement after a deal, with signatures
 
     def role_of(self, token: Optional[str]) -> str:
         for role, side in self.sides.items():
@@ -136,6 +140,29 @@ def get_room(code: str) -> Room:
     return room
 
 
+def _record(room: Room, report: Optional[dict] = None) -> None:
+    """Save the room to each signed-in player's history (never breaks the game if it fails)."""
+    info = {"item": room.item, "template": room.template, "labels": room.labels,
+            "price_label": room.price_label, "status": room.status}
+    if report is not None:
+        info.update(outcome=report.get("outcome"), final_price=report.get("final_price"), report=report)
+    if room.agreement is not None:
+        info["agreement"] = room.agreement
+    for role, side in room.sides.items():
+        if side.user_id and side.token:
+            try:
+                store.save_negotiation(side.user_id, room.code, role, side.token, info)
+            except Exception:
+                pass
+
+
+def _report_of(room: Room) -> Optional[dict]:
+    for ev in reversed(room.events):
+        if ev["type"] == "report":
+            return ev["report"]
+    return None
+
+
 def _graph_config(room: Room) -> dict:
     b, s = room.sides["buyer"], room.sides["seller"]
     return {
@@ -156,8 +183,8 @@ def _graph_config(room: Room) -> dict:
         "price_label": room.price_label,
         "list_price": room.list_price,
         "terms": room.terms,
-        "buyer_brief": b.brief,
-        "seller_brief": s.brief,
+        "buyer_brief": {**b.brief, "documents": b.docs},
+        "seller_brief": {**s.brief, "documents": s.docs},
     }
 
 
@@ -178,6 +205,10 @@ def _pump(room: Room, events: Iterator[dict]) -> None:
     try:
         mock = resolve_provider(room.provider) == "mock"
         for ev in events:
+            if ev["type"] == "report" and ev["report"].get("outcome") == "deal":
+                r = ev["report"]  # built before taking the lock: the AI may write the summary
+                room.agreement = agreement_doc.build(room.code, room.item, room.labels, room.price_label,
+                                                     r["final_price"], r.get("agreed_terms") or {}, room.provider)
             if ev["type"] == "turn" and not ev["entry"].get("human"):
                 _pace(room)  # the time the LLM took counts, so a slow turn gets no extra wait
             with room.lock:
@@ -190,6 +221,8 @@ def _pump(room: Room, events: Iterator[dict]) -> None:
                 if ev["type"] == "report":
                     room.status = "finished"
                 room.events.append(ev)
+                if ev["type"] == "report":
+                    _record(room, ev["report"])
             if ev["type"] == "turn" and mock:
                 _pace(room)  # mock answers at once: wait first, so Pause still acts on the next turn
     except Exception as e:  # show the problem to both players instead of hanging
@@ -234,7 +267,7 @@ def _check_price(room: Room, role: str, price: Optional[float], flex: float = 0.
 def create_room(role: str, item: str, max_rounds: int, provider: Optional[str], strategy: str,
                 demo_guardrails: bool, template_key: str = "olx", price_label: Optional[str] = None,
                 list_price: Optional[float] = None, terms: Optional[list] = None,
-                labels: Optional[dict] = None) -> tuple[Room, str]:
+                labels: Optional[dict] = None, user_id: Optional[int] = None) -> tuple[Room, str]:
     t = template(template_key)
     with _ROOMS_LOCK:
         _purge_old()
@@ -244,11 +277,13 @@ def create_room(role: str, item: str, max_rounds: int, provider: Optional[str], 
                     list_price=list_price, terms=list(terms if terms is not None else t["terms"]))
         token = secrets.token_urlsafe(24)
         room.sides[role].token = token
+        room.sides[role].user_id = user_id
         ROOMS[room.code] = room
+    _record(room)
     return room, token
 
 
-def join_room(code: str) -> tuple[Room, str, str]:
+def join_room(code: str, user_id: Optional[int] = None) -> tuple[Room, str, str]:
     room = get_room(code)
     with room.lock:
         free = [r for r in ROLES if not room.sides[r].joined]
@@ -256,7 +291,70 @@ def join_room(code: str) -> tuple[Room, str, str]:
             raise RoomError(409, "This room already has both sides")
         role, token = free[0], secrets.token_urlsafe(24)
         room.sides[role].token = token
+        room.sides[role].user_id = user_id
+        _record(room)
     return room, role, token
+
+
+def claim(room: Room, token: str, user_id: int) -> None:
+    """A player signed in after entering the room: save it to their history too."""
+    role = room.role_of(token)
+    with room.lock:
+        if room.sides[role].user_id != user_id:
+            room.sides[role].user_id = user_id
+            _record(room, _report_of(room))
+
+
+MAX_DOCS = 3
+
+
+def add_document(room: Room, token: str, name: str, text: str) -> list:
+    """Give your own agent a document (contract, proposal, earlier agreement). Lobby only."""
+    role = room.role_of(token)
+    with room.lock:
+        if room.status != "lobby":
+            raise RoomError(409, "Documents can only be added before the negotiation starts")
+        side = room.sides[role]
+        if len(side.docs) >= MAX_DOCS:
+            raise RoomError(422, f"Up to {MAX_DOCS} documents per side. Remove one first.")
+        side.docs.append({"name": name[:120], "chars": len(text), "text": text[:8000]})
+        return _doc_list(side)
+
+
+def remove_document(room: Room, token: str, index: int) -> list:
+    role = room.role_of(token)
+    with room.lock:
+        if room.status != "lobby":
+            raise RoomError(409, "The negotiation has already started")
+        side = room.sides[role]
+        if not 0 <= index < len(side.docs):
+            raise RoomError(404, "No such document")
+        side.docs.pop(index)
+        return _doc_list(side)
+
+
+def _doc_list(side: Side) -> list:
+    return [{"name": d["name"], "chars": d["chars"]} for d in side.docs]
+
+
+def sign_agreement(room: Room, token: str, name: str) -> dict:
+    role = room.role_of(token)
+    with room.lock:
+        if room.agreement is None:
+            raise RoomError(409, "There is no agreement to sign. Agreements are made after a deal.")
+        try:
+            room.agreement = agreement_doc.sign(room.agreement, role, name)
+        except ValueError as e:
+            raise RoomError(422, str(e))
+        _record(room, _report_of(room))
+        return room.agreement
+
+
+def agreement_for(room: Room, token: str) -> dict:
+    room.role_of(token)
+    if room.agreement is None:
+        raise RoomError(404, "There is no agreement for this room")
+    return room.agreement
 
 
 def _validate_brief(room: Room, role: str, limit: float, brief: dict) -> dict:
@@ -303,6 +401,7 @@ def setup_side(room: Room, token: str, mode: str, limit: float, persona: str, re
         if both_ready:
             room.status = "running"
             room.events.append({"type": "started"})
+            _record(room)
             _, events = graph.start(_graph_config(room), room.thread_id)
             _run_in_background(room, events)
 
@@ -480,10 +579,11 @@ def view(room: Room, token: str, since: int = 0) -> dict:
             "pause_requested_by": ctl.pause_by if not (w and w["kind"] == "paused") else None,
             "stop_requested_by": ctl.stop_by,
             "you": {"role": role, "mode": me.mode, "limit": me.limit, "persona": me.persona,
-                    "brief": me.brief, "ready": me.ready},
+                    "brief": me.brief, "ready": me.ready, "documents": _doc_list(me), "saved": bool(me.user_id)},
             "other": {"role": other(role), "joined": them.joined, "ready": them.ready,
                       "mode": them.mode if them.ready else None,
                       "away": them.joined and time.time() - them.seen > AWAY_AFTER_SECONDS},
             "events": events,
             "next": len(room.events),
+            "agreement": room.agreement,
         }

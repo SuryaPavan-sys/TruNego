@@ -24,4 +24,6 @@ TURN_PACE_SECONDS = float(os.getenv("TURN_PACE_SECONDS", "3.4"))
 # Public address of the site, used in link previews. Empty = the address the visitor used.
 SITE_ORIGIN = os.getenv("SITE_ORIGIN", "").strip().rstrip("/")
 # Contact email on the privacy and terms pages. Empty = no contact line.
+# SQLite file for optional accounts and saved negotiation history.
+DB_PATH = os.getenv("DB_PATH", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "trunego.db"))
 SITE_CONTACT_EMAIL = os.getenv("SITE_CONTACT_EMAIL", "truenego.official@gmail.com").strip()

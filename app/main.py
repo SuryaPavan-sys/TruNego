@@ -16,7 +16,20 @@ Endpoints (two-device play: buyer on one system, seller on another)
   POST /api/rooms/{code}/resume   resume it (only the side who paused)
   POST /api/rooms/{code}/stop     stop it now, without a deal
   POST /api/rooms/{code}/instruct give your own agent an instruction / update your brief
+  POST /api/rooms/{code}/documents        give your own agent a document (before the start)
+  POST /api/rooms/{code}/documents/remove remove one
+  POST /api/rooms/{code}/sign             sign the agreement after a deal
+  GET  /api/rooms/{code}/agreement.pdf    the agreement as a PDF
   (send the token in the X-Player-Token header)
+
+Optional accounts (session cookie)
+  POST /api/auth/signup | login | logout | delete,  GET /api/auth/me
+  GET  /api/me/negotiations            your saved rooms (ongoing and past)
+  GET  /api/me/negotiations/{id}       one saved room with its report and agreement
+  GET  /api/me/negotiations/{id}/agreement.pdf
+
+Document assistant
+  POST /api/assistant          explain a document in plain language (+ answer a question)
 
 Negotiation as a service (for businesses and apps; see README "TruNego as a service")
   POST /api/v1/negotiate      both briefs in, AI vs AI, full result + fairness report out
@@ -36,14 +49,15 @@ from html import escape
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import config, graph, rooms
+from . import agreement as agreement_doc
+from . import config, documents, graph, rooms, store
 from .llm import resolve_provider
 from .personas import PERSONAS
 from .schemas import MAX_TERMS, HumanMove, NegotiationConfig, PersonaKey, SideBrief
@@ -85,8 +99,9 @@ def landing(request: Request, room: Optional[str] = None):
 
 
 @app.get("/live", include_in_schema=False)
+@app.get("/account", include_in_schema=False)
 def live(request: Request):
-    """Create, join and play in a two-device room."""
+    """Create, join and play in a two-device room; /account = sign in and the dashboard."""
     return _page(request, "index.html")
 
 
@@ -118,7 +133,7 @@ _count_lock = threading.Lock()
 
 
 class PageCount(BaseModel):
-    page: Literal["home", "live", "lobby", "negotiation", "report", "demo",
+    page: Literal["home", "live", "lobby", "negotiation", "report", "demo", "account", "dashboard",
                   "privacy", "terms", "thank-you", "404"]
 
 
@@ -214,18 +229,207 @@ def _room_call(fn, *args):
         raise HTTPException(e.status, e.detail)
 
 
+# ------------------------------------------------- optional accounts ---
+COOKIE = "tn_session"
+
+
+def _user(request: Request) -> Optional[dict]:
+    return store.user_for(request.cookies.get(COOKIE))
+
+
+def _need_user(request: Request) -> dict:
+    user = _user(request)
+    if user is None:
+        raise HTTPException(401, "Sign in first.")
+    return user
+
+
+def _set_session(request: Request, response: Response, token: str) -> None:
+    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    response.set_cookie(COOKIE, token, max_age=store.SESSION_DAYS * 86400, httponly=True,
+                        samesite="lax", secure=https, path="/")
+
+
+def _auth_call(fn, *args):
+    try:
+        return fn(*args)
+    except store.AuthError as e:
+        raise HTTPException(e.status, e.detail)
+
+
+class Signup(BaseModel):
+    email: str = Field(max_length=120)
+    name: str = Field(max_length=60)
+    password: str = Field(max_length=200)
+
+
+class Login(BaseModel):
+    email: str = Field(max_length=120)
+    password: str = Field(max_length=200)
+
+
+@app.post("/api/auth/signup")
+def auth_signup(body: Signup, request: Request, response: Response):
+    user, token = _auth_call(store.signup, body.email, body.name, body.password)
+    _set_session(request, response, token)
+    return {"ok": True, "user": user}
+
+
+@app.post("/api/auth/login")
+def auth_login(body: Login, request: Request, response: Response):
+    user, token = _auth_call(store.login, body.email, body.password)
+    _set_session(request, response, token)
+    return {"ok": True, "user": user}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response):
+    store.logout(request.cookies.get(COOKIE))
+    response.delete_cookie(COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.post("/api/auth/delete")
+def auth_delete(request: Request, response: Response):
+    """Delete the account and its saved history."""
+    store.delete_account(_need_user(request)["id"])
+    response.delete_cookie(COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request):
+    return {"user": _user(request)}
+
+
+@app.get("/api/me/negotiations")
+def my_negotiations(request: Request):
+    """Your saved rooms, newest first. 'live' = the room is still open on this server."""
+    user = _need_user(request)
+    out = []
+    for rec in store.list_negotiations(user["id"]):
+        token = rec.pop("token")
+        room = rooms.ROOMS.get(rec["code"])
+        live = bool(room and room.sides[rec["role"]].token == token)
+        out.append({**rec, "live": live, "token": token if live else None,
+                    "status": room.status if live else rec["status"]})
+    return {"negotiations": out}
+
+
+@app.get("/api/me/negotiations/{record_id}")
+def my_negotiation(record_id: int, request: Request):
+    rec = store.get_negotiation(_need_user(request)["id"], record_id)
+    if rec is None:
+        raise HTTPException(404, "Not found")
+    return rec
+
+
+def _pdf_response(a: dict) -> Response:
+    return Response(agreement_doc.pdf(a), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="TruNego-agreement-{a["code"]}.pdf"'})
+
+
+@app.get("/api/me/negotiations/{record_id}/agreement.pdf")
+def my_agreement_pdf(record_id: int, request: Request):
+    rec = store.get_negotiation(_need_user(request)["id"], record_id)
+    if rec is None or not rec.get("agreement"):
+        raise HTTPException(404, "No agreement for this negotiation")
+    return _pdf_response(rec["agreement"])
+
+
+# ------------------------------------------------- document assistant ---
+class DocUpload(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    data: str = Field(max_length=3_000_000, description="The file, base64-encoded")
+
+
+class AssistantAsk(BaseModel):
+    name: Optional[str] = Field(default=None, max_length=160)
+    data: Optional[str] = Field(default=None, max_length=3_000_000)
+    text: Optional[str] = Field(default=None, max_length=60_000)
+    question: Optional[str] = Field(default=None, max_length=300)
+
+
+def _doc_text(name: str, data: str) -> str:
+    try:
+        return documents.extract(name, documents.decode(data))
+    except documents.DocError as e:
+        raise HTTPException(422, str(e))
+
+
+@app.post("/api/assistant")
+def assistant(body: AssistantAsk):
+    """Explain a document in plain language: summary, payments, obligations, possible concerns."""
+    if body.data and body.name:
+        text = _doc_text(body.name, body.data)
+    elif body.text and len(body.text.strip()) >= 20:
+        text = body.text.strip()
+    else:
+        raise HTTPException(422, "Upload a document or paste its text first.")
+    return {"ok": True, **documents.explain(text, body.question)}
+
+
+# ------------------------------------------------- rooms ---
 @app.post("/api/rooms")
-def create_room(body: RoomCreate):
+def create_room(body: RoomCreate, request: Request):
     terms = None if body.terms is None else NegotiationConfig.clean_terms(body.terms)
+    user = _user(request)
     room, token = rooms.create_room(body.role, body.item, body.max_rounds, body.provider, body.strategy,
-                                    body.demo_guardrails, body.template, body.price_label, body.list_price, terms)
+                                    body.demo_guardrails, body.template, body.price_label, body.list_price, terms,
+                                    user_id=user["id"] if user else None)
     return {"code": room.code, "role": body.role, "token": token}
 
 
 @app.post("/api/rooms/{code}/join")
-def join_room(code: str):
-    room, role, token = _room_call(rooms.join_room, code)
+def join_room(code: str, request: Request):
+    user = _user(request)
+    room, role, token = _room_call(rooms.join_room, code, user["id"] if user else None)
     return {"code": room.code, "role": role, "token": token}
+
+
+@app.post("/api/rooms/{code}/save")
+def room_save(code: str, request: Request, x_player_token: str = Header(...)):
+    """Save this room to the signed-in player's history (after signing in mid-way)."""
+    user = _need_user(request)
+    _room_call(rooms.claim, _room_call(rooms.get_room, code), x_player_token, user["id"])
+    return {"ok": True}
+
+
+@app.post("/api/rooms/{code}/documents")
+def room_add_document(code: str, body: DocUpload, x_player_token: str = Header(...)):
+    room = _room_call(rooms.get_room, code)
+    _room_call(room.role_of, x_player_token)  # check the player before reading the file
+    text = _doc_text(body.name, body.data)
+    return {"ok": True, "documents": _room_call(rooms.add_document, room, x_player_token, body.name, text)}
+
+
+class DocRemove(BaseModel):
+    index: int = Field(ge=0)
+
+
+@app.post("/api/rooms/{code}/documents/remove")
+def room_remove_document(code: str, body: DocRemove, x_player_token: str = Header(...)):
+    room = _room_call(rooms.get_room, code)
+    return {"ok": True, "documents": _room_call(rooms.remove_document, room, x_player_token, body.index)}
+
+
+class SignBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    agree: bool
+
+
+@app.post("/api/rooms/{code}/sign")
+def room_sign(code: str, body: SignBody, x_player_token: str = Header(...)):
+    if not body.agree:
+        raise HTTPException(422, "Tick the box to confirm you agree.")
+    room = _room_call(rooms.get_room, code)
+    return {"ok": True, "agreement": _room_call(rooms.sign_agreement, room, x_player_token, body.name)}
+
+
+@app.get("/api/rooms/{code}/agreement.pdf")
+def room_agreement_pdf(code: str, x_player_token: str = Header(...)):
+    room = _room_call(rooms.get_room, code)
+    return _pdf_response(_room_call(rooms.agreement_for, room, x_player_token))
 
 
 @app.post("/api/rooms/{code}/setup")

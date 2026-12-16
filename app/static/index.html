@@ -11,11 +11,13 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/x-icon" href="/static/web/favicon.ico"><link rel="icon" type="image/svg+xml" href="/static/web/favicon.svg"><link rel="apple-touch-icon" href="/static/web/apple.png">
 <link rel="stylesheet" href="/static/web/site.css"><script defer src="/static/web/site.js" data-page="live" data-server="yes"></script>
-<link rel="stylesheet" href="/static/app.css?v=21"><link rel="stylesheet" href="/static/report.css?v=1">
+<link rel="stylesheet" href="/static/app.css?v=23"><link rel="stylesheet" href="/static/report.css?v=1">
 </head>
 <body class="setup">
 <!-- The demo's arena fills the screen behind everything: robots, table, price bubbles, handshake and summary. -->
 <iframe id="stageView" title="Negotiation arena" src="/static/arena.html" tabindex="-1" inert></iframe>
+
+<a class="pill" id="acctLink" href="/account">Sign in</a>
 
 <main><div id="progressNote" role="status">Loading room options…</div>
   <p id="connection" role="status" hidden></p>
@@ -60,6 +62,7 @@
       </details>
       <button class="pill primary wide" id="createBtn" disabled>Create room</button>
       <button class="plain" data-pane="joinPane">Have a code? Join a room ↗</button>
+      <button class="plain" data-assist type="button">Explain a contract with the document assistant ↗</button>
     </div>
 
     <div class="sheet" id="joinPane" hidden>
@@ -107,9 +110,19 @@
         <p class="hint" id="flexHint"></p>
         <div id="aiFields"><span class="cap">Agent style</span><div class="seg" id="personaSeg"></div><p class="hint" id="personaTactic"></p></div>
       </details>
+      <details class="more" id="docsMore"><summary>Documents for your agent <span id="docCount"></span></summary>
+        <p class="hint">Contracts, proposals or earlier agreements for your agent to negotiate on: PDF, Word (.docx) or text, up to 2 MB each, 3 files. Only your own agent reads them; the other side never sees them.</p>
+        <p class="hint warnline" id="docMock" hidden>This room uses Mock (offline) mode, which can't read documents. Create the room with Gemini or Groq to use them.</p>
+        <ul id="docList"></ul>
+        <label for="docFile">Add a document</label>
+        <input type="file" id="docFile" accept=".pdf,.docx,.txt,.md,.csv">
+        <p role="alert" class="error" id="docErr"></p>
+        <button class="plain" data-assist type="button">Not sure what a document says? Ask the document assistant ↗</button>
+      </details>
       <button class="pill primary wide" id="readyBtn">Ready to negotiate</button>
       <p role="alert" class="error" id="lobbyErr"></p>
       <p class="hint">Private while you negotiate. The final report shows both sides' limits and briefs. <span id="roomInfo"></span></p>
+      <p class="hint" id="saveLine" hidden></p>
     </div>
   </section>
 
@@ -149,6 +162,8 @@
         <button class="pill" id="copyRoom">Copy code</button>
         <button class="pill" id="editWaiting">Change my brief</button>
         <button class="pill" id="showSummary">Summary</button>
+        <button class="pill" id="agreeBtn">Agreement</button>
+        <button class="pill" id="voiceBtn" aria-pressed="false">Voice</button>
         <button class="pill" id="history">Transcript</button>
         <button class="pill" id="guide">My agent</button>
         <button class="pill" id="pauseBtn">Pause</button>
@@ -162,6 +177,20 @@
     <aside class="drawer" id="record" hidden aria-label="Transcript">
       <button class="pill" data-close>Close transcript</button>
       <div id="chat"></div>
+    </aside>
+
+    <aside class="drawer" id="agreeCard" hidden aria-label="Agreement">
+      <button class="pill" data-close>Close</button>
+      <div id="agreeDoc"></div>
+      <div id="signRow">
+        <h3>Sign this agreement</h3>
+        <label for="signName">Type your full name</label>
+        <input id="signName" maxlength="80" autocomplete="name">
+        <label class="check"><input type="checkbox" id="signOk"> I have read this agreement and I agree to it</label>
+        <button class="pill primary" id="signBtn">Sign agreement</button>
+      </div>
+      <button class="pill" id="agreePdf">Download PDF</button>
+      <p role="alert" class="error" id="agreeErr"></p>
     </aside>
 
     <aside class="drawer" id="ctrlCard" hidden aria-label="Your brief and controls">
@@ -205,6 +234,7 @@
         <p id="rSummary"></p>
         <p class="dim" id="rVerdict"></p>
         <p class="dim" id="rOwner"></p>
+        <p id="rAgreeNote" hidden>Next: close this summary and press <b>Agreement</b> to read and sign the written agreement.</p>
         <details><summary>Full fairness report</summary>
           <div class="stats" id="rStats"></div>
           <h3>Surplus split</h3>
@@ -221,10 +251,71 @@
     </div>
   </section>
 
+  <!-- ============ ACCOUNT: sign in, dashboard, a saved negotiation ============ -->
+  <section class="screen" id="sAuth" hidden>
+    <div class="sheet">
+      <a class="close" href="/" aria-label="Close">×</a><small>TruNego</small>
+      <h2 id="authTitle">Sign in</h2>
+      <p class="hint">Optional. An account saves your negotiations, reports and signed agreements to your dashboard.</p>
+      <div id="nameField" hidden><label for="authName">Your name</label><input id="authName" maxlength="60" autocomplete="name"></div>
+      <label for="authEmail">Email</label><input id="authEmail" type="email" maxlength="120" autocomplete="email">
+      <label for="authPass">Password</label><input id="authPass" type="password" maxlength="200" autocomplete="current-password">
+      <p class="hint" id="passHint" hidden>At least 8 characters.</p>
+      <button class="pill primary wide" id="authBtn">Sign in</button>
+      <p role="alert" class="error" id="authErr"></p>
+      <button class="plain" id="authSwitch">New here? Create an account ↗</button>
+      <a class="plain" href="/live">Continue without an account ↗</a>
+    </div>
+  </section>
+
+  <section class="screen" id="sDash" hidden>
+    <div class="sheet broad">
+      <a class="close" href="/" aria-label="Close">×</a><small>Dashboard</small>
+      <h2>Hi, <span id="dashName"></span></h2>
+      <div class="row"><a class="pill primary" href="/live">New negotiation</a><button class="pill" data-assist type="button">Document assistant</button><button class="pill" id="logoutBtn">Sign out</button></div>
+      <h3>Ongoing</h3>
+      <ul class="recs" id="dashLive"></ul>
+      <h3>History</h3>
+      <ul class="recs" id="dashPast"></ul>
+      <details class="more slim"><summary>Account</summary>
+        <p class="hint" id="dashEmail"></p>
+        <button class="plain" id="deleteAcct">Delete my account and history</button>
+      </details>
+      <p role="alert" class="error" id="dashErr"></p>
+    </div>
+  </section>
+
+  <section class="screen" id="sRecord" hidden>
+    <div class="sheet broad">
+      <button class="close" id="recClose" aria-label="Back to dashboard">×</button><small>Saved negotiation</small>
+      <h2 id="recTitle"></h2>
+      <p class="hint" id="recMeta"></p>
+      <p id="recSummary"></p>
+      <div class="stats" id="recStats"></div>
+      <div id="recAgree"></div>
+      <button class="pill primary wide" id="recPdf" hidden>Download agreement PDF</button>
+      <button class="pill wide" id="recBack">Back to dashboard</button>
+      <p role="alert" class="error" id="recErr"></p>
+    </div>
+  </section>
+
+  <dialog id="assistBox" aria-labelledby="assistTitle"><small>TruNego</small>
+    <h2 id="assistTitle">Document assistant</h2>
+    <p class="hint">Upload a contract, agreement or terms and conditions. You get a plain-language summary, payment conditions, obligations and terms worth checking. It is not legal advice.</p>
+    <label for="assistFile">Document (PDF, Word or text, up to 2 MB)</label>
+    <input type="file" id="assistFile" accept=".pdf,.docx,.txt,.md,.csv">
+    <label for="assistQ">Your question (optional)</label>
+    <input id="assistQ" maxlength="300" placeholder="e.g. Can I end the lease early?">
+    <div class="row"><button class="pill primary" id="assistGo">Explain</button><button class="pill" id="assistClose">Close</button></div>
+    <p role="alert" class="error" id="assistErr"></p>
+    <div id="assistOut"></div>
+  </dialog>
+
   <dialog id="confirmBox" aria-labelledby="confirmTitle"><small>TruNego</small><h2 id="confirmTitle"></h2><p id="confirmText"></p>
     <form method="dialog" class="row"><button class="pill primary" value="yes" id="confirmYes"></button><button class="pill" value="no">Cancel</button></form></dialog>
 </main>
 
-<script src="/static/app.js?v=23"></script>
+<script src="/static/app.js?v=24"></script>
+<script src="/static/more.js?v=3"></script>
 </body>
 </html>

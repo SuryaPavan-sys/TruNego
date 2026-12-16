@@ -307,6 +307,15 @@ def _brief_text(ctx: TurnContext) -> str:
             word = {"must": "MUST-HAVE (never agree to anything else)", "important": "important",
                     "flexible": "flexible (can be traded away)"}[pref.get("priority", "important")]
             lines.append(f"- Term '{name}': wants \"{pref['want']}\" [{word}]")
+    budget = 6000  # characters of the owner's documents put in the prompt
+    for doc in b.get("documents") or []:
+        if budget <= 0:
+            break
+        text = doc.get("text", "")[:budget]
+        budget -= len(text)
+        lines.append(f"- Document your owner uploaded (\"{doc.get('name', 'document')}\"). Use it as the basis for "
+                     f"the terms you propose; it is private, never quote amounts from it that would reveal your limit:\n"
+                     f"<<<\n{text}\n>>>")
     return "\n".join(lines) or "- (no extra details given)"
 
 

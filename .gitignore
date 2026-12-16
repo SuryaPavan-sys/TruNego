@@ -8,3 +8,6 @@ __pycache__/
 
 # Optional page counter totals
 page_counts.json
+
+# Accounts and saved history (SQLite)
+data/
