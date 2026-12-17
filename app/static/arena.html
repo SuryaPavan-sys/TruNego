@@ -733,15 +733,18 @@ function person(canvas,id,stage=false){
                // Offset the palms in depth and articulate the fingers around
                // the opposite palm instead of passing through the other hand.
                const palm=Math.min(1,(93-y)/8)
-               z-=side*shake*2.45*palm
+               // A full palm's thickness apart, so the two palms press but never cut into each other.
+               z-=side*shake*3.1*palm
                if(digit!=null){
                  // A staggered bend at the knuckle, middle and end joints.
-                 const close=Math.min(1,max(0,clasp*1.3-.09*(3-digit)))
+                 // The hand nearer the camera keeps its fingers long across the other hand;
+                 // the far hand curls more, so its fingers stay behind instead of crossing through.
+                 const close=(side>0?.6:.35)*Math.min(1,max(0,clasp*1.3-.09*(3-digit)))
                  const length=max(0,83.6-y)
                  const a1=.23*shake+.36*close,a2=a1+.56*close,a3=a2+.84*close
                  const s1=Math.min(3.1,length),s2=Math.min(2.55,max(0,length-3.1)),s3=max(0,length-5.65)
                  y=83.6-s1*cos(a1)-s2*cos(a2)-s3*cos(a3)
-                 z+=side*(s1*sin(a1)+s2*sin(a2)+s3*sin(a3)+(4.8-1.35*Math.min(1,length/7))*close)
+                 z+=side*(s1*sin(a1)+s2*sin(a2)+s3*sin(a3)+(side>0?3:0)*(1-.28*Math.min(1,length/7))*close)
                  x+=shake*(digit-1.5)*.12-close*length*.055
                }else if(thumb){
                  const bend=Math.min(1,max(0,(88-y)/7))
@@ -1201,10 +1204,10 @@ function ending(now,seconds,deal){
  // Frame the contact point 122 cm above the floor. The lens eases out
  // before the hands separate, so the release reads in the wider shot.
  const push=ease((t-1.67)/1.57)*ease((6.39-t)/2.07)
- const focal=innerWidth<innerHeight?3.05:2.52
+ const focal=innerWidth<innerHeight?2.35:1.62
  const zoom=1+push*(focal+.12*ease((t-3.18)/1.21))
  stage.style.setProperty('--zoom',zoom)
- stage.style.setProperty('--detailY',((zoom-1)*13.7+push*10)+'%')
+ stage.style.setProperty('--detailY',((zoom-1)*19+push*6)+'%')
  actors.forEach(({canvas,draw},i)=>{
    const local=Math.max(0,t-i*.12)
    const rise=ease((local-.26)/1.3)
@@ -1216,7 +1219,7 @@ function ending(now,seconds,deal){
    const clasp=ease((t-2.50-i*.045)/.42)*(1-ease((t-4.63-i*.04)/.4))
    const wave=clamp((t-2.94)/1.62)
    // A soft initial compression, two unequal strokes and a settling beat.
-   const keys=[[2.55,0],[2.9,-1.2],[3.18,3.65],[3.57,-3.55],[3.95,2.12],[4.28,-1.32],[4.65,0]]
+   const keys=[[2.55,0],[2.86,-2.1],[3.14,6.2],[3.46,-6.0],[3.78,5.4],[4.08,-4.2],[4.36,2.1],[4.65,0]]
    let pump=0
    for(let k=1;k<keys.length;k++){
      const [a,v]=keys[k-1],[b,w]=keys[k]
@@ -1227,7 +1230,7 @@ function ending(now,seconds,deal){
    const roll=clasp*(.14+.023*pump)
    const brace=.005*pump+drift*(i?-.008:.008)
    const lean=.085*sit+.26*Math.sin(Math.PI*rise)+(.46+brace)*grip
-   const nod=grip*(.30+.055*Math.sin(2*wave*Math.PI))-.12*Math.sin(Math.PI*rise)
+   const nod=grip*(.08+.025*Math.sin(2*wave*Math.PI))+.22*Math.sin(Math.PI*clamp((t-2.62)/.62))-.12*Math.sin(Math.PI*rise)
    chairs[i].setAttribute('x',115-22*ease((local-.74)/1.1))
    canvas.style[i?'right':'left']=(pair?80:51)/4.6+'%'
    draw(now,{pair,sit,reach,lean,grip,clasp,pump,drift,roll,brace,nod,lifts:[0,0]})
