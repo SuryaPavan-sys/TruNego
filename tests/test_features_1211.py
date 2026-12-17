@@ -11,13 +11,15 @@ import time
 
 from fastapi.testclient import TestClient
 
+from tests import signed_in_client
+
 from app import graph
 from app.agents import negotiator
 from app.guardrails import check_turn
 from app.main import app
 from app.schemas import AgentTurn, NegotiationConfig
 
-client = TestClient(app)
+client = signed_in_client()
 
 
 def h(token):

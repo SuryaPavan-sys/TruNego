@@ -2,9 +2,11 @@ import json
 
 from fastapi.testclient import TestClient
 
+from tests import signed_in_client
+
 from app.main import app
 
-client = TestClient(app)
+client = signed_in_client()
 CFG = {"buyer_limit": 40000, "seller_limit": 35000, "provider": "mock"}
 
 

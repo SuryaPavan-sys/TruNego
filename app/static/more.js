@@ -1,8 +1,13 @@
 // TruNego extras on the live page, after app.js (they share its helpers: $, api, me, view, ask, flash...).
-// Optional accounts and the dashboard, the signed agreement, documents for your agent,
+// Accounts (required for rooms) and the dashboard, the signed agreement, documents for your agent,
 // the document assistant and voice commands.
 
 let USER = null;  // the signed-in account, or null
+
+function needSignIn() {  // rooms need an account: sign in, then come back to this page
+  if (location.pathname !== "/account") sessionStorage.setItem("trunego.after", location.href);
+  location.assign("/account");
+}
 
 async function jx(path, body) {  // JSON call for account and assistant endpoints (no room token needed)
   const res = await fetch(path, { method: body === undefined ? "GET" : "POST", cache: "no-store",
@@ -163,8 +168,7 @@ function renderSaveLine() {
   line.hidden = false;
   if (view.you.saved) line.textContent = "Saved to your dashboard.";
   else if (USER) line.innerHTML = `Signed in as ${esc(USER.name)}. <button class="plain" id="saveRoom" type="button">Save this room to my dashboard</button>`;
-  else line.innerHTML = 'Optional: <a href="/account" id="signInHere">sign in</a> to save this negotiation and its agreement to a dashboard.';
-  $("signInHere")?.addEventListener("click", () => sessionStorage.setItem("trunego.after", location.href));
+  else line.hidden = true;
   $("saveRoom")?.addEventListener("click", async () => {
     try { await api(`/api/rooms/${me.code}/save`, { method: "POST" }); view.you.saved = true; renderSaveLine(); }
     catch (e) { $("lobbyErr").textContent = e.message; }

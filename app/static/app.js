@@ -65,6 +65,7 @@ async function request(path, { method = "GET", body } = {}) {
   const res = await fetch(path, { signal: AbortSignal.timeout(15000), cache: "no-store", method, headers, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => { throw new Error("Unexpected server response. Please retry."); });
   if (!res.ok) {
+    if (res.status === 401 && path.startsWith("/api/rooms")) needSignIn();  // rooms need an account
     const d = data.detail;
     const message = Array.isArray(d) ? d.map(x => x.msg).join("; ") : d;
     throw Object.assign(new Error(message || `Error ${res.status}`), {status: res.status});
@@ -203,6 +204,7 @@ async function init() {
   showTactic();
   await refreshUser();
   if (location.pathname === "/account") return openAccount();
+  if (!USER) return needSignIn();  // every negotiation belongs to an account
 
   const params = new URLSearchParams(location.search);
   const expired = params.has("expired"), code = params.get("room");

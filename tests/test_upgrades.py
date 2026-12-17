@@ -6,12 +6,14 @@ import zipfile
 
 from fastapi.testclient import TestClient
 
+from tests import signed_in_client
+
 from app import config, documents
 from app.agents.negotiator import _brief_text
 from app.main import app
 from tests.test_rooms import h, make_room, wait_idle
 
-client = TestClient(app)
+client = signed_in_client()
 
 
 def b64(data: bytes) -> str:
@@ -70,12 +72,16 @@ def test_history_saves_rooms_reports_and_agreements_per_user():
     theirs = seller.get("/api/me/negotiations").json()["negotiations"]
     assert any(n["code"] == code and n["role"] == "seller" for n in theirs)
     assert seller.get(f"/api/me/negotiations/{rec['id']}").status_code == 404  # not their record
-    # an anonymous room is not saved for anyone
-    other_code, _, _ = ai_deal()
-    assert all(n["code"] != other_code for n in buyer.get("/api/me/negotiations").json()["negotiations"])
 
 
-def test_sign_in_mid_room_saves_it():
+def test_rooms_need_an_account():
+    anon = TestClient(app)
+    assert anon.post("/api/rooms", json={"role": "buyer", "provider": "mock"}).status_code == 401
+    code, _ = make_room()
+    assert anon.post(f"/api/rooms/{code}/join").status_code == 401
+
+
+def test_saving_a_room_to_another_signed_in_account():
     code, t = make_room()
     c = TestClient(app)
     signup(c, "late@example.com")

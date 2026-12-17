@@ -22,7 +22,7 @@ Endpoints (two-device play: buyer on one system, seller on another)
   GET  /api/rooms/{code}/agreement.pdf    the agreement as a PDF
   (send the token in the X-Player-Token header)
 
-Optional accounts (session cookie)
+Accounts (session cookie; required to create or join a room)
   POST /api/auth/signup | login | logout | delete,  GET /api/auth/me
   GET  /api/me/negotiations            your saved rooms (ongoing and past)
   GET  /api/me/negotiations/{id}       one saved room with its report and agreement
@@ -229,7 +229,7 @@ def _room_call(fn, *args):
         raise HTTPException(e.status, e.detail)
 
 
-# ------------------------------------------------- optional accounts ---
+# ------------------------------------------------- accounts (required to create or join a room) ---
 COOKIE = "tn_session"
 
 
@@ -240,7 +240,7 @@ def _user(request: Request) -> Optional[dict]:
 def _need_user(request: Request) -> dict:
     user = _user(request)
     if user is None:
-        raise HTTPException(401, "Sign in first.")
+        raise HTTPException(401, "Sign in to continue.")
     return user
 
 
@@ -373,17 +373,17 @@ def assistant(body: AssistantAsk):
 @app.post("/api/rooms")
 def create_room(body: RoomCreate, request: Request):
     terms = None if body.terms is None else NegotiationConfig.clean_terms(body.terms)
-    user = _user(request)
+    user = _need_user(request)  # every negotiation belongs to an account
     room, token = rooms.create_room(body.role, body.item, body.max_rounds, body.provider, body.strategy,
                                     body.demo_guardrails, body.template, body.price_label, body.list_price, terms,
-                                    user_id=user["id"] if user else None)
+                                    user_id=user["id"])
     return {"code": room.code, "role": body.role, "token": token}
 
 
 @app.post("/api/rooms/{code}/join")
 def join_room(code: str, request: Request):
-    user = _user(request)
-    room, role, token = _room_call(rooms.join_room, code, user["id"] if user else None)
+    user = _need_user(request)
+    room, role, token = _room_call(rooms.join_room, code, user["id"])
     return {"code": room.code, "role": role, "token": token}
 
 

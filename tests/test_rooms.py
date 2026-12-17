@@ -4,9 +4,11 @@ import time
 
 from fastapi.testclient import TestClient
 
+from tests import signed_in_client
+
 from app.main import app
 
-client = TestClient(app)
+client = signed_in_client()
 
 
 def h(token):
