@@ -92,10 +92,30 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 LIVE_SESSIONS: dict[str, dict] = {}  # session_id -> {"finished": bool}
 
 
+ZOOM = STATIC / "zoom"  # the arena frontend: landing page, rooms, history and reports in one page
+ZOOM_FILES = {p.name for p in ZOOM.iterdir() if p.is_file()} if ZOOM.is_dir() else set()
+
+
+def _zoom_page(request: Request, name: str) -> HTMLResponse:
+    """Serve a page of the arena frontend, marked as hosted so it uses this server's rooms and accounts."""
+    origin = config.SITE_ORIGIN or str(request.base_url).rstrip("/")
+    html = (ZOOM / name).read_text(encoding="utf-8").replace("http://localhost:3000", escape(origin))
+    html = html.replace("<meta charset=utf-8>", '<meta charset=utf-8><meta name=hosted content="1">', 1)
+    html = html.replace('<meta charset="utf-8">', '<meta charset="utf-8"><meta name=hosted content="1">', 1)
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
+
+
 @app.get("/", include_in_schema=False)
 def landing(request: Request, room: Optional[str] = None):
     """Arena landing page. Invite links and refreshes (/?room=CODE) open the rooms page."""
-    return _page(request, "arena.html" if room is None else "index.html")
+    return _zoom_page(request, "index.html") if room is None else _page(request, "index.html")
+
+
+@app.get("/index.html", include_in_schema=False)
+@app.get("/how.html", include_in_schema=False)
+@app.get("/cookies.html", include_in_schema=False)
+def zoom_page(request: Request):
+    return _zoom_page(request, request.url.path.lstrip("/"))
 
 
 @app.get("/live", include_in_schema=False)
@@ -584,3 +604,19 @@ def live_move(sid: str, move: HumanMove):
         raise HTTPException(422, "There is no buyer offer to accept yet")
     events = list(graph.resume(sid, move.model_dump(mode="json")))
     return _live_payload(sid, events)
+
+
+# Declared last so it never shadows a page or API route: scripts, styles, fonts and images of the arena frontend.
+@app.get("/fonts/{name}", include_in_schema=False)
+def zoom_font(name: str):
+    path = ZOOM / "fonts" / name
+    if "/" in name or "\\" in name or not path.is_file():
+        raise HTTPException(404, "Not Found")
+    return FileResponse(path)
+
+
+@app.get("/{name}", include_in_schema=False)
+def zoom_asset(name: str):
+    if name not in ZOOM_FILES or name.endswith(".html"):
+        raise HTTPException(404, "Not Found")
+    return FileResponse(ZOOM / name, headers={"Cache-Control": "no-cache"})
