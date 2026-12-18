@@ -70,8 +70,9 @@ const needLogin=then=>!demo&&window.signedIn&&!window.signedIn()&&(window.openLo
 $('#start').onclick=()=>{
  if(room)return brief()
  if(needLogin(()=>$('#start').click()))return
- form('Start negotiation','<label>Item<input required maxlength=120 pattern=".*\\S.*" name=item placeholder="e.g. Studio camera"></label><label>Your role<select name=role><option value=buyer>Buyer</option><option value=seller>Seller</option></select></label>','Create room',async d=>{
- if(!demo)return openRoom(await api('',{...d,template:'olx',terms:[],max_rounds:8}))
+ form('Start negotiation','<label>Item<input required maxlength=120 pattern=".*\\S.*" name=item placeholder="e.g. Studio camera"></label><label>Your role<select name=role><option value=buyer>Buyer</option><option value=seller>Seller</option></select></label>'+(demo?'':'<label>Other terms to negotiate<input name=terms maxlength=300 placeholder="Optional, e.g. Warranty, Delivery date, Payment terms"></label>'),'Create room',async d=>{
+ if(!demo)return openRoom(await api('',{item:d.item,role:d.role,template:'olx',max_rounds:8,
+   terms:(d.terms||'').split(',').map(t=>t.trim()).filter(Boolean).slice(0,6)}))  // multi-issue: price plus these terms
  let code=crypto.randomUUID().slice(0,6).toUpperCase();save({...d,code});openRoom({code,role:d.role})
  })
 }
@@ -82,17 +83,23 @@ document.querySelectorAll('[data-join]').forEach(b=>b.onclick=()=>needLogin(()=>
  if(r.joined)throw Error('This room is full.')
  r.joined=true;save(r);openRoom({code:c,role:r.role==='buyer'?'seller':'buyer'})
 }))
+let roomTerms=[]
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 function brief(){
  if(room.ready)return watch()
- form('Your '+room.role+' brief','<code>'+room.code+'</code><button type=button id=copy>Copy code</button><p id=item></p><label>'+(room.role==='buyer'?'Maximum spend':'Minimum sale price')+' (₹)<input name=limit type=number required min=1></label><p>Your agent can accept a deal within this limit automatically.</p><label>What do you want from this deal?<textarea name=goal rows=2 placeholder=Optional maxlength=400></textarea></label><label>Starting offer (₹)<input name=opening placeholder=Optional type=number min=1></label><label>Ideal price (₹)<input name=target placeholder=Optional type=number min=1></label><label>Priorities, conditions and limitations<textarea name=priorities rows=2 placeholder=Optional maxlength=500></textarea></label><p>Private: only your agent sees this brief.</p>','Ready to negotiate',async d=>{
+ roomTerms=[]
+ form('Your '+room.role+' brief','<code>'+room.code+'</code><button type=button id=copy>Copy code</button><p id=item></p><label>'+(room.role==='buyer'?'Maximum spend':'Minimum sale price')+' (₹)<input name=limit type=number required min=1></label><p>Your agent can accept a deal within this limit automatically.</p><label>What do you want from this deal?<textarea name=goal rows=2 placeholder=Optional maxlength=400></textarea></label><label>Starting offer (₹)<input name=opening placeholder=Optional type=number min=1></label><label>Ideal price (₹)<input name=target placeholder=Optional type=number min=1></label><label>Priorities, conditions and limitations<textarea name=priorities rows=2 placeholder=Optional maxlength=500></textarea></label><div id=briefTerms></div><p>Private: only your agent sees this brief.</p>','Ready to negotiate',async d=>{
  let limit=Number(d.limit)
  if(demo){let r=read(room.code);r[room.role]=limit;if(r.buyer&&r.seller)r.begin=Date.now()+700;save(r)}
- else await api('/'+room.code+'/setup',{mode:'ai',limit,ready:true,persona:'friendly',brief:{approve_deals:false,goal:(d.goal||'').trim(),priorities:(d.priorities||'').trim(),opening:Number(d.opening)||null,target:Number(d.target)||null}})
+ else await api('/'+room.code+'/setup',{mode:'ai',limit,ready:true,persona:'friendly',brief:{approve_deals:false,terms:Object.fromEntries(roomTerms.map((t,i)=>[t,{want:(d['t'+i]||'').trim(),priority:d['p'+i]}]).filter(([,p])=>p.want)),goal:(d.goal||'').trim(),priorities:(d.priorities||'').trim(),opening:Number(d.opening)||null,target:Number(d.target)||null}})
  room.ready=true;sessionStorage[demo?'tn-demo':'tn']=JSON.stringify(room);watch()
  })
  $('#copy').onclick=async e=>{let b=e.target;try{await navigator.clipboard.writeText(room.code);b.textContent='Copied'}catch{b.textContent='Select code to copy'}}
  if(demo)$('#item').textContent=read(room.code)?.item
- else api('/'+room.code+'?since=0').then(r=>{if($('#item'))$('#item').textContent=r.item}).catch(e=>out.textContent=e.message)
+ else api('/'+room.code+'?since=0').then(r=>{if(!$('#item'))return;$('#item').textContent=r.item
+   roomTerms=r.terms||[]  // each term: what you want and how much it matters; Must-have is enforced by a guardrail
+   $('#briefTerms').innerHTML=roomTerms.map((t,i)=>'<label>'+esc(t)+'<input name=t'+i+' maxlength=120 placeholder="What you want (numbers or yes/no work best)"></label><label>How much it matters<select name=p'+i+'><option value=important>Important</option><option value=flexible>Flexible</option><option value=must>Must-have (non-negotiable)</option></select></label>').join('')
+ }).catch(e=>out.textContent=e.message)
 }
 function watch(){window.seatedRoom()}
 if(sessionStorage[demo?'tn-demo':'tn']){room=JSON.parse(sessionStorage[demo?'tn-demo':'tn']);$('#start').firstChild.data='Resume room '

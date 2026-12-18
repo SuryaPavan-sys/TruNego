@@ -267,6 +267,11 @@ function reportView(entries,final,report,code){
  $('#fair').textContent=score==null?'N/A':Number(score.toFixed(1))
  if(score!=null)$('#fair').insertAdjacentHTML('beforeend','<span> / 100</span>')
  $('#explain').textContent=!deal?'No price was agreed, so fairness is not scored.':score!=null?'A score of 100 means both sides shared the available gains equally.':demo?'There were no gains to split at this price.':'Fairness score unavailable.'
+ let box=$('#agreedTerms');if(!box){box=document.createElement('div');box.id='agreedTerms';$('#explain').after(box)}
+ const agreed=deal?Object.entries(report?.agreed_terms||{}):[],mine=report?.terms_review?.[room?.role]||{}  // multi-issue result; your must-haves marked
+ box.hidden=!agreed.length
+ box.innerHTML=agreed.length?'<h3>Agreed terms</h3><ul>'+agreed.map(([k,v])=>{const m=mine[k],must=m?.priority==='must'
+   return '<li><span>'+esc(k)+'</span><b>'+esc(v)+'</b>'+(must?'<em class="'+(m.met==='yes'?'met':'miss')+'">'+(m.met==='yes'?'Non-negotiable met':m.met==='no'?'Non-negotiable not met':'Non-negotiable: check')+'</em>':'')+'</li>'}).join('')+'</ul>':''
  $('#again').hidden=!entries.length
  $('#plot').hidden=!rounds
   const download=$('#downloadPDF'),status=$('#pdfStatus')

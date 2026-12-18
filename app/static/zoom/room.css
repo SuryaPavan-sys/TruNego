@@ -56,6 +56,7 @@ body:has(#cinema:not([hidden])){overflow:hidden}
 #backRoom{position:absolute;right:14px;top:12px;font-size:24px;width:44px}
 #summaryTitle{font-size:clamp(25px,4vw,39px);letter-spacing:-.055em;margin:16px 0 6px}
 #summaryItem,#explain{color:#aaa;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+#agreedTerms h3{font-size:13px;color:#aaa;font-weight:500;margin:14px 0 6px}#agreedTerms ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}#agreedTerms li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-size:14px;overflow-wrap:anywhere}#agreedTerms li span{color:#aaa}#agreedTerms em{font-style:normal;font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid #555}#agreedTerms .met{color:#7ee2a8;border-color:#2f6b4a}#agreedTerms .miss{color:#ff9b9b;border-color:#7a3434}
 #numbers{display:grid;grid-template-columns:1.5fr 1fr 1.1fr;border-block:1px solid #343434;margin:22px 0 12px;padding:20px 0}
 #numbers>div+div{border-left:1px solid #333;padding-left:clamp(10px,3vw,32px)}
 #numbers dt{color:#bbb;font-size:14px}
