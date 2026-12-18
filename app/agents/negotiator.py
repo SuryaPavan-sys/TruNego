@@ -108,12 +108,41 @@ def early_ref(ctx: TurnContext) -> Optional[float]:
 
 def guard_kwargs(ctx: TurnContext) -> dict:
     return {"list_price": ctx.list_price, "early_ref": early_ref(ctx),
-            "declined": ctx.declined, "opp_terms": ctx.opp_terms}
+            "declined": ctx.declined, "opp_terms": ctx.opp_terms,
+            "must_terms": {k: p["want"] for k, p in (ctx.brief.get("terms") or {}).items()  # non-negotiables
+                           if p.get("priority") == "must" and p.get("want")}}
+
+
+def last_steps(ctx: TurnContext) -> Optional[tuple[float, float]]:
+    """(their last concession, my last concession) from the public offers, once both sides moved twice."""
+    theirs = [e["offer"] for e in ctx.transcript if e.get("role") != ctx.role and e.get("offer") is not None]
+    mine = [e["offer"] for e in ctx.transcript if e.get("role") == ctx.role and e.get("offer") is not None]
+    if len(theirs) < 2 or len(mine) < 2:
+        return None
+    return abs(theirs[-1] - theirs[-2]), abs(mine[-1] - mine[-2])
+
+
+def adapt_to_opponent(ctx: TurnContext, target: float) -> float:
+    """Dynamic concession on top of the time curve: if they conceded less than I did last round,
+    move only that share of the way to the curve's price (at least a quarter). In the last two
+    rounds the deadline wins and the curve is followed fully. The result always lies between my
+    last offer and the curve's price, so it can never pass the owner's limit."""
+    steps = last_steps(ctx)
+    if ctx.own_last is None or ctx.left <= 2 or not steps:
+        return target
+    theirs, mine = steps
+    if mine <= 0 or theirs >= mine:
+        return target
+    moved = round_price(ctx.own_last + max(0.25, theirs / mine) * (target - ctx.own_last))
+    low, high = sorted((ctx.own_last, target))
+    return min(max(moved, low), high)
 
 
 def plan(ctx: TurnContext) -> tuple[float, bool, bool]:
     """Return (planned_offer, should_accept, should_walk_away) from the persona tactic."""
     target = plan_target(ctx)
+    if not ctx.declined:  # after an owner decline the owner's reset wins, not the opponent's pace
+        target = adapt_to_opponent(ctx, target)
     if ctx.declined:  # the owner refused a price: ask for clearly better than it (may move back once)
         step = max(100.0, round_price(0.01 * ctx.limit))
         if ctx.role == "seller":
@@ -273,6 +302,9 @@ def free_guidance(ctx: TurnContext, left: int) -> str:
     if ctx.opp_last is not None:
         parts.append("Accept their offer if it is within your limit and at least as good as what you would "
                      "realistically offer next.")
+    if steps := last_steps(ctx):  # dynamic concession: react to their last move and the time left
+        parts.append(f"Last round they moved {money(steps[0])} and you moved {money(steps[1])}; {left} round(s) "
+                     "are left. If they barely moved, make a smaller move; if they moved a lot, you can reciprocate.")
     if left == 1 and ctx.role == "seller":
         parts.append("This is the FINAL turn of the negotiation: if their offer is within your limit, "
                      "accepting beats no deal; otherwise walk away.")

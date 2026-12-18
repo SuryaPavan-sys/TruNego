@@ -375,7 +375,7 @@ function buildBriefForm() {
       <span class="tname">${esc(t)}</span>
       <input data-term="${i}" maxlength="120" aria-label="What you want for ${esc(t)}" placeholder="What you want">
       <select data-prio="${i}" aria-label="How much ${esc(t)} matters">
-        <option value="must">Must-have</option>
+        <option value="must" title="Non-negotiable: numbers or yes/no work best, e.g. 500, 2 years, Yes">Must-have (non-negotiable)</option>
         <option value="important" selected>Important</option>
         <option value="flexible">Flexible</option>
       </select>

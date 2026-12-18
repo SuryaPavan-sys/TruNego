@@ -40,6 +40,13 @@ TEMPLATES: dict[str, dict] = {
         "item": "Mobile app development project",
         "terms": ["Scope", "Timeline", "Payment terms", "Support period"],
     },
+    "procurement": {
+        "label": "Bulk supply order (multi-issue)",
+        "labels": {"buyer": "Buyer", "seller": "Supplier"},
+        "price_label": "Order value",
+        "item": "500 office chairs for a new campus",
+        "terms": ["Quantity", "Delivery date", "Warranty", "Payment terms"],
+    },
     "custom": {
         "label": "Other business deal",
         "labels": {"buyer": "Paying side", "seller": "Receiving side"},

@@ -105,15 +105,15 @@ def test_opening_offer_from_brief_is_used():
 
 def test_owner_approval_decline_then_deal():
     cfg = NegotiationConfig(provider="mock", buyer_limit=40000, seller_limit=35000,
-                            buyer_brief={"approve_deals": True}).model_dump()
+                            seller_brief={"approve_deals": True}).model_dump()
     tid, ev = graph.start(cfg)
     asks = [e for e in ev if e["type"] == "approve"]
     assert asks and asks[-1]["kind"] == "accept"
     price = asks[-1]["price"]
     rest = list(graph.resume(tid, {"decision": "decline"}))
     s = graph.get_state(tid)
-    assert price in s["declined"]["buyer"]
-    assert not any(t["action"] == "accept" and t["role"] == "buyer" and t["offer"] == price for t in s["transcript"])
+    assert price in s["declined"]["seller"]
+    assert not any(t["action"] == "accept" and t["role"] == "seller" and t["offer"] == price for t in s["transcript"])
     assert any(e["type"] == "decision" and e["decision"] == "decline" for e in rest)
 
 
@@ -190,16 +190,16 @@ def test_pause_instruct_resume_stop_flow():
 
 def test_room_approval_decide_endpoint():
     code, t = make_room()
-    setup(code, t["buyer"], 40000, approve_deals=True)
-    setup(code, t["seller"], 35000)
-    v = wait(code, t["buyer"], lambda v: v["approval"] is not None)
-    seller_v = client.get(f"/api/rooms/{code}", headers=h(t["seller"])).json()
-    assert seller_v["approval"] is None and any(e["type"] == "waiting_owner" for e in seller_v["events"])
-    bad = client.post(f"/api/rooms/{code}/decide", headers=h(t["buyer"]), json={"decision": "counter", "offer": 41000})
-    assert bad.status_code == 422  # above their own max (no flex)
-    ok = client.post(f"/api/rooms/{code}/decide", headers=h(t["buyer"]), json={"decision": "approve"})
+    setup(code, t["buyer"], 40000)
+    setup(code, t["seller"], 35000, approve_deals=True)
+    v = wait(code, t["seller"], lambda v: v["approval"] is not None)
+    buyer_v = client.get(f"/api/rooms/{code}", headers=h(t["buyer"])).json()
+    assert buyer_v["approval"] is None and any(e["type"] == "waiting_owner" for e in buyer_v["events"])
+    bad = client.post(f"/api/rooms/{code}/decide", headers=h(t["seller"]), json={"decision": "counter", "offer": 34000})
+    assert bad.status_code == 422  # below their own min (no flex)
+    ok = client.post(f"/api/rooms/{code}/decide", headers=h(t["seller"]), json={"decision": "approve"})
     assert ok.status_code == 200
-    v = wait(code, t["buyer"], lambda v: v["status"] == "finished")
+    v = wait(code, t["seller"], lambda v: v["status"] == "finished")
     assert [e for e in v["events"] if e["type"] == "report"][0]["report"]["outcome"] == "deal"
 
 
@@ -235,11 +235,11 @@ def test_meta_lists_templates():
 
 def test_after_owner_declines_agent_asks_for_better_not_the_same_price():
     cfg = NegotiationConfig(provider="mock", buyer_limit=40000, seller_limit=35000,
-                            buyer_brief={"approve_deals": True}).model_dump()
+                            seller_brief={"approve_deals": True}).model_dump()
     tid, ev = graph.start(cfg)
     ask = [e for e in ev if e["type"] == "approve"][-1]
     list(graph.resume(tid, {"decision": "decline"}))
     s = graph.get_state(tid)
-    nxt = next(t for t in s["transcript"] if t["role"] == "buyer" and t["round"] >= ask["round"])
-    assert nxt["action"] == "offer" and nxt["offer"] < ask["price"]  # asks for a lower price than the declined one
-    assert not any(t["role"] == "buyer" and t["action"] == "accept" and t["offer"] == ask["price"] for t in s["transcript"])
+    nxt = next(t for t in s["transcript"] if t["role"] == "seller" and t["round"] >= ask["round"])
+    assert nxt["action"] == "offer" and nxt["offer"] > ask["price"]  # asks for a higher price than the declined one
+    assert not any(t["role"] == "seller" and t["action"] == "accept" and t["offer"] == ask["price"] for t in s["transcript"])

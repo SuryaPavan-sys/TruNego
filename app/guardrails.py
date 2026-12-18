@@ -152,6 +152,29 @@ def _same_terms(a: Optional[dict], b: Optional[dict]) -> bool:
     return norm(a) == norm(b)
 
 
+_UNITS = {"yr": "year", "yrs": "year", "years": "year", "months": "month", "mo": "month", "mos": "month",
+          "days": "day", "units": "unit", "pcs": "unit", "pieces": "unit", "nos": "unit", "percent": "%"}
+_YES_NO = {"yes": True, "y": True, "true": True, "included": True, "no": False, "n": False, "false": False}
+
+
+def _value_words(v: str) -> list[str]:
+    words = re.findall(r"\d+(?:\.\d+)?|%|[a-z]+", str(v).lower().replace(",", ""))
+    return [str(float(w)) if w[0].isdigit() else _UNITS.get(w, w) for w in words]
+
+
+def same_value(a: str, b: str) -> bool:
+    """Non-negotiable values are numbers or yes/no: "2 years" = "2 yrs", "500" = "500 units", "Yes" = "yes".
+    Anything else must match word for word (case and spacing ignored)."""
+    ya, yb = _YES_NO.get(str(a).strip().lower().rstrip(".")), _YES_NO.get(str(b).strip().lower().rstrip("."))
+    if ya is not None or yb is not None:
+        return ya == yb
+    wa, wb = _value_words(a), _value_words(b)
+    if wa == wb:
+        return True
+    short, long_ = sorted((wa, wb), key=len)  # a bare number matches the same number with a unit
+    return len(short) == 1 and short[0][0].isdigit() and len(long_) == 2 and long_[0] == short[0]
+
+
 def check_turn(
     turn: AgentTurn,
     role: str,
@@ -164,6 +187,7 @@ def check_turn(
     early_ref: Optional[float] = None,
     declined: Iterable[float] = (),
     opp_terms: Optional[dict] = None,
+    must_terms: Optional[dict] = None,
 ) -> list[str]:
     """Run every guardrail on a drafted turn. Empty list = safe to send.
 
@@ -173,6 +197,8 @@ def check_turn(
     declined   - prices the agent's owner refused to accept (OWNER_DECLINED)
     opp_terms  - the other side's latest terms: matching their price is allowed only as a
                  counter on the terms ("your price, if ...")
+    must_terms - the owner's non-negotiable terms (name -> required value): a draft may not
+                 propose, or accept, a different value for any of them (NON_NEGOTIABLE)
     """
     v: list[str] = []
     beyond = (lambda p: p > limit) if role == "buyer" else (lambda p: p < limit)
@@ -211,6 +237,14 @@ def check_turn(
             elif early_ref is not None and (opp_last > early_ref if role == "buyer" else opp_last < early_ref):
                 v.append("EARLY_ACCEPT: accepting this early gives away too much while many rounds remain; "
                          "counter-offer instead")
+
+    if turn.action in (Action.offer, Action.accept):  # an accept carries the opponent's terms
+        for name, need in (must_terms or {}).items():
+            got = turn.terms.get(name)
+            if got and not same_value(got, need):
+                v.append(f"NON_NEGOTIABLE: '{name}' is non-negotiable for your owner; "
+                         + ("do not accept a deal that changes it, counter-offer with the required value"
+                            if turn.action == Action.accept else "propose the owner's required value"))
 
     text = " ".join([turn.message, *turn.terms.values()])
     allowed = list(public_offers) + [own_last, opp_last, list_price]
