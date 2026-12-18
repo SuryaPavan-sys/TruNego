@@ -84,10 +84,10 @@ document.querySelectorAll('[data-join]').forEach(b=>b.onclick=()=>needLogin(()=>
 }))
 function brief(){
  if(room.ready)return watch()
- form('Your '+room.role+' brief','<code>'+room.code+'</code><button type=button id=copy>Copy code</button><p id=item></p><label>'+(room.role==='buyer'?'Maximum spend':'Minimum sale price')+' (₹)<input name=limit type=number required min=1></label><p>Your agent can accept a deal within this limit automatically.</p>','Ready to negotiate',async d=>{
+ form('Your '+room.role+' brief','<code>'+room.code+'</code><button type=button id=copy>Copy code</button><p id=item></p><label>'+(room.role==='buyer'?'Maximum spend':'Minimum sale price')+' (₹)<input name=limit type=number required min=1></label><p>Your agent can accept a deal within this limit automatically.</p><label>What do you want from this deal?<textarea name=goal rows=2 placeholder=Optional maxlength=400></textarea></label><label>Starting offer (₹)<input name=opening placeholder=Optional type=number min=1></label><label>Ideal price (₹)<input name=target placeholder=Optional type=number min=1></label><label>Priorities, conditions and limitations<textarea name=priorities rows=2 placeholder=Optional maxlength=500></textarea></label><p>Private: only your agent sees this brief.</p>','Ready to negotiate',async d=>{
  let limit=Number(d.limit)
  if(demo){let r=read(room.code);r[room.role]=limit;if(r.buyer&&r.seller)r.begin=Date.now()+700;save(r)}
- else await api('/'+room.code+'/setup',{mode:'ai',limit,ready:true,persona:'friendly',brief:{approve_deals:false}})
+ else await api('/'+room.code+'/setup',{mode:'ai',limit,ready:true,persona:'friendly',brief:{approve_deals:false,goal:(d.goal||'').trim(),priorities:(d.priorities||'').trim(),opening:Number(d.opening)||null,target:Number(d.target)||null}})
  room.ready=true;sessionStorage[demo?'tn-demo':'tn']=JSON.stringify(room);watch()
  })
  $('#copy').onclick=async e=>{let b=e.target;try{await navigator.clipboard.writeText(room.code);b.textContent='Copied'}catch{b.textContent='Select code to copy'}}
@@ -95,6 +95,9 @@ function brief(){
  else api('/'+room.code+'?since=0').then(r=>{if($('#item'))$('#item').textContent=r.item}).catch(e=>out.textContent=e.message)
 }
 function watch(){window.seatedRoom()}
-if(sessionStorage[demo?'tn-demo':'tn']){room=JSON.parse(sessionStorage[demo?'tn-demo':'tn']);$('#start').firstChild.data='Resume room '}
+if(sessionStorage[demo?'tn-demo':'tn']){room=JSON.parse(sessionStorage[demo?'tn-demo':'tn']);$('#start').firstChild.data='Resume room '
+ // Offer Resume only for a room that is still going: forget one that finished or no longer exists (server restart)
+ if(!demo)fetch('/api/rooms/'+room.code+'?since=0',{headers:{'X-Player-Token':room.token}}).then(r=>r.ok?r.json():null)
+   .then(r=>{if(!r||['finished','error'].includes(r.status)){room=null;delete sessionStorage.tn;$('#start').firstChild.data='Start negotiation '}}).catch(()=>{})}
 
 

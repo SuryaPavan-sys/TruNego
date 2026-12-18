@@ -109,7 +109,7 @@ footer:has(#notice) .copyright{display:none}
 #menuPanel{border-radius:16px}
 #menuPanel button:hover{background:var(--edge)}
 #accountBox::backdrop,dialog[aria-labelledby=title]::backdrop{background:#05081066;backdrop-filter:blur(12px)}
-dialog[aria-labelledby=title] :is(input,select){color:var(--ink);border:1px solid var(--edge);background:var(--tint)}
+dialog[aria-labelledby=title] :is(input,select,textarea){color:var(--ink);border:1px solid var(--edge);background:var(--tint)}
 dialog[aria-labelledby=title] small{color:var(--soft)}
 dialog[aria-labelledby=title] h2{font-size:32px;margin:12px 0 20px}
 dialog:has(input[name=code]){text-align:center;width:min(400px,92vw);padding:35px 26px 24px}

@@ -648,7 +648,7 @@ window.seatedRoom=function(saved=null){
    cinema.hidden=panel.hidden=true
    for(const el of document.querySelectorAll('header,main,footer'))el.inert=false
    if(saved){openLibrary(true);return}
-   if(reset){room=null;delete sessionStorage[demo?'tn-demo':'tn'];start.firstChild.data='Start negotiation '}
+   if(reset||final){room=null;delete sessionStorage[demo?'tn-demo':'tn'];start.firstChild.data='Start negotiation '}  // a finished room is not resumable
    start.focus({preventScroll:true})
  }
  $('#leave').onclick=()=>exit(false)
