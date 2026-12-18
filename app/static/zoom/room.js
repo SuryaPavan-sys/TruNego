@@ -648,7 +648,8 @@ window.seatedRoom=function(saved=null){
    cinema.hidden=panel.hidden=true
    for(const el of document.querySelectorAll('header,main,footer'))el.inert=false
    if(saved){openLibrary(true);return}
-   if(reset||final){room=null;delete sessionStorage[demo?'tn-demo':'tn'];start.firstChild.data='Start negotiation '}  // a finished room is not resumable
+   if(!reset&&!final&&!demo&&room)api('/'+room.code+'/leave',{}).catch(()=>{})  // Exit room: tell the server, like /live
+   room=null;delete sessionStorage[demo?'tn-demo':'tn'];start.firstChild.data='Start negotiation '  // exiting forgets the room; only a refresh resumes
    start.focus({preventScroll:true})
  }
  $('#leave').onclick=()=>exit(false)
