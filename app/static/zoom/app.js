@@ -96,8 +96,8 @@ function brief(){
 }
 function watch(){window.seatedRoom()}
 if(sessionStorage[demo?'tn-demo':'tn']){room=JSON.parse(sessionStorage[demo?'tn-demo':'tn']);$('#start').firstChild.data='Resume room '
- // Offer Resume only for a room that is still going: forget one that finished or no longer exists (server restart)
+ // Offer Resume only while the negotiation is running: forget a room that never started, finished or no longer exists
  if(!demo)fetch('/api/rooms/'+room.code+'?since=0',{headers:{'X-Player-Token':room.token}}).then(r=>r.ok?r.json():null)
-   .then(r=>{if(!r||['finished','error'].includes(r.status)){room=null;delete sessionStorage.tn;$('#start').firstChild.data='Start negotiation '}}).catch(()=>{})}
+   .then(r=>{if(!r||r.status!=='running'){room=null;delete sessionStorage.tn;$('#start').firstChild.data='Start negotiation '}}).catch(()=>{})}
 
 
